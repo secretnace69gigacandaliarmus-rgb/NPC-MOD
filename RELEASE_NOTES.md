@@ -12,4 +12,6 @@
 - **Spieler-Modus:** Holz → Werkzeuge → Stein → Eisen schmelzen → Rüstung → Haus bauen → Diamanten → Obsidian → Netherportal → Nether-Ausflug. Schreibt im Chat, isst, jagt, schläft im Bett und taucht nach dem Tod wieder auf.
 - **Chatten:** Namen in den Chat schreiben, z. B. „Max, folge mir“, „Max, warte“, „Max, was machst du?“.
 
-Automatische Tests in einer echten Minecraft-Welt: bestanden (Türen, Pfad, Holzfäller, Bauer, Bergmann, Wache, Wiederauftauchen, Spieler-Modus bis zur Eisenspitzhacke, Hausbau, Netherportal).
+- **Vorsichtig:** NPCs laufen nicht in tiefe Gruben, Schluchten oder Lava.
+
+Automatische Tests in einer echten Minecraft-Welt: alle 23 bestanden (Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).

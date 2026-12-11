@@ -119,36 +119,3 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
     options.compilerArgs << '-Xmaxerrs' << '500'
 }
-
-// Nur fuer die Entwicklung: legt alle Bibliotheken (inkl. Minecraft/Forge mit offiziellen Namen) und
-// deren Quelltexte in build/devlibs ab, damit man ausserhalb von Gradle kompilieren und nachschlagen kann.
-tasks.register('exportDevLibs') {
-    doLast {
-        def out = layout.buildDirectory.dir('devlibs').get().asFile
-        out.mkdirs()
-        project.copy {
-            from sourceSets.main.compileClasspath
-            into new File(out, 'classes')
-        }
-        try {
-            def ids = configurations.compileClasspath.incoming.resolutionResult.allComponents.collect { it.id }
-            def result = project.dependencies.createArtifactResolutionQuery()
-                    .forComponents(ids)
-                    .withArtifacts(JvmLibrary, SourcesArtifact)
-                    .execute()
-            result.resolvedComponents.each { comp ->
-                comp.getArtifacts(SourcesArtifact).each { art ->
-                    if (art instanceof ResolvedArtifactResult) {
-                        def name = art.file.name
-                        if (name.contains('forge') || name.contains('minecraft') || name.contains('fmlcore') || name.contains('eventbus')) {
-                            println "Quellen: ${art.file}"
-                            project.copy { from art.file; into new File(out, 'sources') }
-                        }
-                    }
-                }
-            }
-        } catch (Throwable t) {
-            println "Quellen konnten nicht geladen werden: ${t}"
-        }
-    }
-}

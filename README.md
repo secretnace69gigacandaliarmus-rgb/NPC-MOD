@@ -49,6 +49,8 @@ Eigene NPCs für Minecraft 1.20.1 mit Forge: beliebige Skins, Aufgaben, selbst g
 
 **Kiste:** Arbeitende NPCs lagern in die nächste Kiste bzw. das nächste Fass im Umkreis von 10 Blöcken um ihre Heimat ein.
 
+**Vorsichtig an Kanten:** NPCs laufen nicht in tiefe Gruben, Schluchten oder Lava (bis 3 Blöcke tief springen sie runter) und bauen beim Graben nur über flache Lücken Brücken.
+
 ### Spieler-Modus („Wie ein echter Spieler“)
 
 Der NPC startet mit nichts und spielt selbst:
@@ -61,10 +63,12 @@ Der NPC startet mit nichts und spielt selbst:
 6. Eimer bauen, Wasser holen, Lava zu Obsidian löschen, Feuerstein aus Kies, Netherportal bauen und anzünden
 7. In den Nether gehen, Quarz und Gold abbauen, zurückkommen
 
-Nebenbei: schreibt im Chat (Meilensteine, Sprüche, Reaktionen), isst bei wenig Leben, jagt Tiere für Essen und Wolle, schläft nachts im eigenen Bett, wehrt sich gegen Monster (die ihn auch angreifen) und läuft vor Creepern weg. Stirbt er, lässt er seine Sachen fallen und taucht wie ein Spieler am Bett bzw. an der Heimat wieder auf (`/kill` entfernt ihn endgültig).
+Nebenbei: schreibt im Chat (Meilensteine, Sprüche, Reaktionen), isst bei wenig Leben, jagt Tiere für Essen und Wolle, schläft nachts im eigenen Bett, wehrt sich gegen Monster (die ihn auch angreifen) und läuft vor Creepern weg. Kommt sein Stollen nicht weiter, fängt er woanders einen neuen an. Stirbt er, lässt er seine Sachen fallen und taucht wie ein Spieler am Bett bzw. an der Heimat wieder auf (`/kill` entfernt ihn endgültig).
 
 **Mit NPCs chatten:** Schreib ihren Namen in den Chat, z. B. „Max, was machst du?“, „Max, wie geht's?“, „Max, folge mir“, „Max, warte“, „Max, komm her“.
 
 ## Automatische Tests
 
-Bei jedem Build startet GitHub einen echten Minecraft-Server und prüft u. a.: Türen öffnen, Pfad in Schleife, Holzfäller, Bauer, Bergmann (Treppe + Erze), Wache gegen Monster, Wiederauftauchen nach dem Tod, Spieler-Modus (Holz → Werkbank → Holzspitzhacke), Hausbau und Reise durchs Netherportal. Nur wenn sie bestehen, wird ein Release erstellt.
+Bei jedem Build startet GitHub einen echten Minecraft-Server und prüft 23 Abläufe, u. a.: Einstellungen und Größe, Skin-Eingaben (Name, Link, HTML-Code), Dialog mit Befehlen, Chat-Befehle, Türen öffnen, Pfad in Schleife, Holzfäller, Bauer, Bergmann (Treppe + Erze), Bergmann an einer Schlucht, Wache gegen Monster, Wiederauftauchen nach dem Tod und der Spieler-Modus Schritt für Schritt (Holz → Holzspitzhacke → Stein und Ofen → Eisen schmelzen → Hausbau mit eigener Platzsuche → Obsidian aus Lava → Netherportal bauen, anzünden und durchgehen). Nur wenn alle bestehen, wird ein Release erstellt.
+
+Beim manuellen Start des Workflows (Actions → Build → Run workflow) läuft zusätzlich ein echtes Minecraft mit Bildschirmfotos der NPCs, des Editors und des Dialogs (als Artefakt „bildschirmfotos“).

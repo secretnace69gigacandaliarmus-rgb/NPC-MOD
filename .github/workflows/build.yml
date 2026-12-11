@@ -43,9 +43,10 @@ jobs:
           ./gradlew runGameTestServer --no-daemon 2>&1 | tee gametest.log
           exit ${PIPESTATUS[0]}
 
+      # Nur beim manuellen Start (Actions -> Build -> Run workflow): echtes Minecraft mit Bildschirmfotos
       - name: Client-Test mit Bildschirmfotos (echtes Minecraft, Software-Grafik)
         id: clienttest
-        if: steps.build.outcome == 'success'
+        if: steps.build.outcome == 'success' && github.event_name == 'workflow_dispatch'
         continue-on-error: true
         timeout-minutes: 20
         env:
@@ -59,6 +60,14 @@ jobs:
           xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClient --no-daemon 2>&1 | tee client.log
           ls -la run/npc-screens || true
 
+      - name: Bildschirmfotos hochladen
+        if: steps.clienttest.outcome != 'skipped' && always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bildschirmfotos
+          path: run/npc-screens/*.png
+          if-no-files-found: ignore
+
       - name: Test-Ergebnisse
         if: always()
         run: |
@@ -67,21 +76,6 @@ jobs:
           grep -E "error:|warning: \[removal\]|FAILED|BUILD" build.log | head -n 100 || true
           echo "==== GAMETEST-ZUSAMMENFASSUNG ===="
           grep -E "NpcTest|GAME TESTS|required tests|tests passed|failed|Failed|FAILED|Exception|NPC-Mod" gametest.log | tail -n 200 || true
-
-      - name: Protokolle intern ablegen (Entwurf, nicht oeffentlich)
-        if: always()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set +e
-          touch build.log gametest.log
-          for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name=="ci-logs") | .id'); do
-            gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
-          done
-          touch client.log
-          SHOTS=$(ls run/npc-screens/*.png 2>/dev/null || true)
-          gh release create "ci-logs-${{ github.run_number }}" --draft --title "ci-logs" --notes "Interne Build-Protokolle (Entwurf) fuer ${{ github.sha }}" build.log gametest.log client.log $SHOTS
-          exit 0
 
       - name: Version lesen
         id: ver
