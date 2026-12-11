@@ -1,0 +1,450 @@
+package de.nacedev.npcmod.gametest;
+
+import de.nacedev.npcmod.NpcMod;
+import de.nacedev.npcmod.entity.Dialog;
+import de.nacedev.npcmod.entity.NpcEntity;
+import de.nacedev.npcmod.entity.NpcJob;
+import de.nacedev.npcmod.entity.NpcPath;
+import de.nacedev.npcmod.entity.NpcSettings;
+import de.nacedev.npcmod.entity.job.MinerJob;
+import de.nacedev.npcmod.entity.job.PatrolJob;
+import de.nacedev.npcmod.entity.job.player.PlayerJob;
+import de.nacedev.npcmod.registry.ModEntities;
+import de.nacedev.npcmod.util.Inv;
+import de.nacedev.npcmod.util.SkinSource;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.ItemTags;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Husk;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.BedBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.FarmBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.level.portal.PortalShape;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+import java.util.UUID;
+
+/**
+ * Automatische Tests, die auf GitHub in einer echten Minecraft-Welt laufen.
+ * Schicht L einer Teststruktur liegt bei y = L + 1: im "flat"-Test steht der NPC auf y = 3, im "mine"-Test auf y = 20.
+ */
+@GameTestHolder(NpcMod.MODID)
+@PrefixGameTestTemplate(false)
+public final class NpcGameTests {
+    private NpcGameTests() {}
+
+    private static void keepLoaded(GameTestHelper helper) {
+        BlockPos a = helper.absolutePos(new BlockPos(-4, 0, -4));
+        BlockPos c = helper.absolutePos(new BlockPos(24, 0, 24));
+        int minX = Math.min(a.getX(), c.getX()) >> 4, maxX = Math.max(a.getX(), c.getX()) >> 4;
+        int minZ = Math.min(a.getZ(), c.getZ()) >> 4, maxZ = Math.max(a.getZ(), c.getZ()) >> 4;
+        for (int cx = minX; cx <= maxX; cx++) {
+            for (int cz = minZ; cz <= maxZ; cz++) helper.getLevel().setChunkForced(cx, cz, true);
+        }
+    }
+
+    private static NpcEntity npc(GameTestHelper helper, BlockPos rel, NpcJob job, float yaw) {
+        keepLoaded(helper);
+        NpcEntity npc = helper.spawn(ModEntities.NPC.get(), rel);
+        npc.setYRot(yaw);
+        npc.setYHeadRot(yaw);
+        npc.yBodyRot = yaw;
+        npc.setHome(npc.blockPosition(), yaw);
+        npc.settings.name = "Test-" + job.id();
+        npc.settings.job = job;
+        npc.applySettings(true);
+        return npc;
+    }
+
+    private static String info(GameTestHelper helper, NpcEntity npc) {
+        BlockPos o = helper.absolutePos(BlockPos.ZERO);
+        StringBuilder inv = new StringBuilder();
+        for (int i = 0; i < npc.getInventory().getContainerSize(); i++) {
+            ItemStack s = npc.getInventory().getItem(i);
+            if (!s.isEmpty()) inv.append(s.getCount()).append("x").append(s.getItem()).append(' ');
+        }
+        String extra = npc.npcBrain().job() instanceof PlayerJob pj ? " Ziel=" + pj.debugGoal() : "";
+        return " | NPC rel " + npc.blockPosition().subtract(o).toShortString() + " Status='" + npc.getStatus() + "' Info='"
+                + npc.npcBrain().describe() + "' Fehler=" + npc.npcBrain().errorCount() + " Hand=" + npc.getMainHandItem().getItem()
+                + " Leben=" + npc.getHealth() + extra + " Inventar=[" + inv + "]";
+    }
+
+    private static void cleanup(Entity... entities) {
+        for (Entity e : entities) {
+            if (e != null && !e.isRemoved()) e.discard();
+        }
+    }
+
+    private static void noErrors(GameTestHelper helper, NpcEntity npc) {
+        helper.assertTrue(npc.npcBrain().errorCount() == 0, "Fehler in der NPC-KI" + info(helper, npc));
+    }
+
+    // ------------------------------------------------------------------ Grundlagen
+
+    @GameTest(template = "flat", timeoutTicks = 100, batch = "basics")
+    public static void settingsAndScale(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(5, 3, 5), NpcJob.STAND, 0.0F);
+        npc.settings.name = "Testi";
+        npc.settings.nameColor = "#FF5555";
+        npc.settings.scale = 1.5F;
+        npc.settings.maxHealth = 40.0F;
+        npc.settings.skin = "<img src=\"https://example.com/skin.png\">";
+        npc.applySettings(true);
+        helper.runAfterDelay(5, () -> {
+            helper.assertTrue(Math.abs(npc.getBbHeight() - 2.7F) < 0.01F, "Größe wird nicht übernommen: " + npc.getBbHeight());
+            helper.assertTrue(npc.getMaxHealth() == 40.0F && npc.getHealth() == 40.0F, "Leben falsch: " + npc.getHealth() + "/" + npc.getMaxHealth());
+            helper.assertTrue(npc.getCustomName() != null && "Testi".equals(npc.getCustomName().getString()), "Name fehlt");
+            helper.assertTrue(npc.getCustomName().getStyle().getColor() != null && npc.getCustomName().getStyle().getColor().getValue() == 0xFF5555, "Namensfarbe falsch");
+            helper.assertTrue(npc.getSkinSource().contains("example.com"), "Skin nicht synchronisiert");
+            // Speichern und Laden
+            CompoundTag tag = new CompoundTag();
+            npc.saveWithoutId(tag);
+            NpcEntity copy = ModEntities.NPC.get().create(helper.getLevel());
+            helper.assertTrue(copy != null, "Kopie nicht erstellt");
+            copy.load(tag);
+            helper.assertTrue("Testi".equals(copy.settings.name) && copy.settings.scale == 1.5F && copy.settings.maxHealth == 40.0F,
+                    "Einstellungen gehen beim Speichern verloren");
+            copy.discard();
+            noErrors(helper, npc);
+            cleanup(npc);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 20, batch = "basics")
+    public static void skinSourceParser(GameTestHelper helper) {
+        check(helper, "Notch", SkinSource.Kind.PLAYER, "Notch");
+        check(helper, "https://i.imgur.com/abc.png", SkinSource.Kind.URL, "https://i.imgur.com/abc.png");
+        check(helper, "<img src=\"https://example.com/skin.png\" alt=\"Skin\">", SkinSource.Kind.URL, "https://example.com/skin.png");
+        check(helper, "<a href=\"https://namemc.com/skin/0123456789abcdef\"><img src='https://s.namemc.com/i/0123456789abcdef.png'></a>",
+                SkinSource.Kind.URL, "https://s.namemc.com/i/0123456789abcdef.png");
+        check(helper, "https://namemc.com/skin/0123456789abcdef", SkinSource.Kind.URL, "https://s.namemc.com/i/0123456789abcdef.png");
+        check(helper, "https://www.minecraftskins.com/skin/12345678/cool-skin/", SkinSource.Kind.URL, "https://www.minecraftskins.com/skin/download/12345678");
+        check(helper, "data:image/png;base64,iVBORw0KGgo=", SkinSource.Kind.DATA, "iVBORw0KGgo=");
+        check(helper, "file:ritter", SkinSource.Kind.FILE, "ritter.png");
+        check(helper, "i.imgur.com/abc.png", SkinSource.Kind.URL, "https://i.imgur.com/abc.png");
+        helper.assertTrue(SkinSource.parse("file:../boese.png").kind() == SkinSource.Kind.INVALID, "Pfad mit .. muss abgelehnt werden");
+        helper.assertTrue(SkinSource.parse("").kind() == SkinSource.Kind.DEFAULT, "Leer = Standard-Skin");
+        helper.assertTrue(SkinSource.parse("hallo welt").kind() == SkinSource.Kind.INVALID, "Unsinn muss abgelehnt werden");
+        helper.assertTrue(NpcSettings.parseColor("#F55") == 0xFF5555, "Kurzer HTML-Farbcode");
+        helper.assertTrue(NpcSettings.parseColor("gold") == 0xFFAA00, "Farbname");
+        helper.assertTrue(!NpcSettings.isValidColor("#12345"), "Ungültiger Farbcode");
+        helper.succeed();
+    }
+
+    private static void check(GameTestHelper helper, String in, SkinSource.Kind kind, String value) {
+        SkinSource.Parsed p = SkinSource.parse(in);
+        helper.assertTrue(p.kind() == kind && p.value().equals(value), "Skin-Eingabe '" + in + "' -> " + p.kind() + " '" + p.value() + "', erwartet " + kind + " '" + value + "'");
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 20, batch = "basics")
+    public static void dialogAndCommands(GameTestHelper helper) {
+        NpcSettings s = new NpcSettings();
+        for (int i = 0; i < 3; i++) {
+            Dialog.Page p = new Dialog.Page();
+            p.text = "Seite " + (i + 1) + " für {player}";
+            s.dialog.pages.add(p);
+        }
+        Dialog.Option o = new Dialog.Option();
+        o.label = "Zurück zum Anfang";
+        o.target = 0;
+        o.command = "/give {player} diamond 1";
+        s.dialog.pages.get(1).options.add(o);
+        helper.assertTrue(s.dialog.resolve(0, Dialog.TARGET_NEXT) == 1, "Weiter von Seite 1");
+        helper.assertTrue(s.dialog.resolve(2, Dialog.TARGET_NEXT) == -1, "Ende nach letzter Seite");
+        helper.assertTrue(s.dialog.resolve(1, 0) == 0, "Sprung zu Seite 1");
+        helper.assertTrue(s.dialog.resolve(1, Dialog.TARGET_END) == -1, "Ende");
+        NpcSettings copy = new NpcSettings();
+        copy.load(s.save());
+        helper.assertTrue(copy.dialog.pages.size() == 3 && copy.dialog.pages.get(1).options.get(0).command.contains("diamond"), "Dialog geht verloren");
+        helper.assertTrue(copy.hasCommands(), "Befehl fehlt");
+        copy.stripCommands();
+        helper.assertTrue(!copy.hasCommands(), "Befehle müssen entfernt werden können");
+        helper.succeed();
+    }
+
+    // ------------------------------------------------------------------ Tueren und Pfade
+
+    @GameTest(template = "flat", timeoutTicks = 800, batch = "door")
+    public static void opensDoors(GameTestHelper helper) {
+        for (int z = 0; z < 20; z++) {
+            for (int y = 3; y <= 5; y++) {
+                if (z == 10 && y <= 4) continue;
+                helper.setBlock(new BlockPos(9, y, z), Blocks.STONE_BRICKS);
+            }
+        }
+        helper.setBlock(new BlockPos(9, 3, 10), Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.LOWER));
+        helper.setBlock(new BlockPos(9, 4, 10), Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING, Direction.EAST).setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
+        NpcEntity npc = npc(helper, new BlockPos(4, 3, 10), NpcJob.PATROL, 0.0F);
+        npc.settings.path.points.add(helper.absolutePos(new BlockPos(15, 3, 10)));
+        npc.settings.path.mode = NpcPath.Mode.ONCE;
+        npc.applySettings(false);
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            int relX = npc.blockPosition().getX() - origin.getX();
+            helper.assertTrue(relX >= 13, "NPC ist noch nicht durch die Tür" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Tür geöffnet und durchgegangen{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "patrol")
+    public static void patrolLoops(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(3, 3, 3), NpcJob.PATROL, 0.0F);
+        npc.settings.path.points.add(helper.absolutePos(new BlockPos(3, 3, 3)));
+        npc.settings.path.points.add(helper.absolutePos(new BlockPos(16, 3, 3)));
+        npc.settings.path.points.add(helper.absolutePos(new BlockPos(9, 3, 16)));
+        npc.settings.path.mode = NpcPath.Mode.LOOP;
+        npc.applySettings(false);
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            int reached = npc.npcBrain().job() instanceof PatrolJob pj ? pj.reached : -1;
+            helper.assertTrue(reached >= 4, "Pfad noch nicht einmal komplett abgelaufen (erreicht: " + reached + ")" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Pfad in Schleife abgelaufen{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    // ------------------------------------------------------------------ Arbeit
+
+    private static void tree(GameTestHelper helper, int x, int z) {
+        for (int y = 3; y <= 7; y++) helper.setBlock(new BlockPos(x, y, z), Blocks.OAK_LOG);
+        for (int y = 6; y <= 8; y++) {
+            for (int dx = -2; dx <= 2; dx++) {
+                for (int dz = -2; dz <= 2; dz++) {
+                    if (dx == 0 && dz == 0 && y <= 7) continue;
+                    if (Math.abs(dx) == 2 && Math.abs(dz) == 2) continue;
+                    helper.setBlock(new BlockPos(x + dx, y, z + dz), Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.DISTANCE, 1));
+                }
+            }
+        }
+        helper.setBlock(new BlockPos(x, 9, z), Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.DISTANCE, 1));
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 2000, batch = "lumberjack")
+    public static void lumberjackFellsTree(GameTestHelper helper) {
+        tree(helper, 12, 12);
+        NpcEntity npc = npc(helper, new BlockPos(4, 3, 4), NpcJob.LUMBERJACK, 0.0F);
+        npc.settings.radius = 16;
+        npc.applySettings(false);
+        npc.getInventory().addItem(new ItemStack(Items.STONE_AXE));
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            for (int y = 3; y <= 7; y++) {
+                helper.assertTrue(!helper.getBlockState(new BlockPos(12, y, 12)).is(Blocks.OAK_LOG), "Baum steht noch" + info(helper, npc));
+            }
+            int logs = Inv.countAll(npc, s -> s.is(ItemTags.LOGS));
+            helper.assertTrue(logs >= 5, "Holz nicht eingesammelt (" + logs + ")" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Holzfäller hat den Baum gefällt{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1000, batch = "farmer")
+    public static void farmerHarvests(GameTestHelper helper) {
+        helper.setBlock(new BlockPos(8, 2, 11), Blocks.WATER);
+        for (int x = 6; x <= 10; x++) {
+            helper.setBlock(new BlockPos(x, 2, 9), Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 7));
+            helper.setBlock(new BlockPos(x, 3, 9), ((CropBlock) Blocks.WHEAT).getStateForAge(7));
+        }
+        NpcEntity npc = npc(helper, new BlockPos(8, 3, 4), NpcJob.FARMER, 0.0F);
+        npc.settings.radius = 10;
+        npc.applySettings(false);
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            for (int x = 6; x <= 10; x++) {
+                var st = helper.getBlockState(new BlockPos(x, 3, 9));
+                helper.assertTrue(st.is(Blocks.WHEAT) && ((CropBlock) Blocks.WHEAT).getAge(st) < 7,
+                        "Weizen bei x=" + x + " nicht geerntet und neu gepflanzt: " + st + info(helper, npc));
+            }
+            int wheat = Inv.countAll(npc, s -> s.is(Items.WHEAT));
+            helper.assertTrue(wheat >= 5, "Weizen nicht eingesammelt (" + wheat + ")" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Bauer hat geerntet und neu gepflanzt{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "mine", timeoutTicks = 3600, batch = "miner")
+    public static void minerDigsStairsAndOres(GameTestHelper helper) {
+        // Treppe geht nach Sueden (+Z): Schritt k steht auf (8, 20-k, 3+k)
+        helper.setBlock(new BlockPos(9, 16, 7), Blocks.IRON_ORE);
+        helper.setBlock(new BlockPos(7, 15, 8), Blocks.COAL_ORE);
+        helper.setBlock(new BlockPos(9, 12, 13), Blocks.IRON_ORE);
+        NpcEntity npc = npc(helper, new BlockPos(8, 20, 3), NpcJob.MINER, 0.0F);
+        npc.settings.mineY = helper.absolutePos(new BlockPos(0, 12, 0)).getY();
+        npc.applySettings(false);
+        npc.getInventory().addItem(new ItemStack(Items.IRON_PICKAXE));
+        npc.getInventory().addItem(new ItemStack(Items.TORCH, 16));
+        int targetY = npc.settings.mineY;
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            MinerJob job = npc.npcBrain().job() instanceof MinerJob m ? m : null;
+            helper.assertTrue(job != null && job.tunneler().started(), "Bergbau nicht gestartet" + info(helper, npc));
+            helper.assertTrue(job.tunneler().cursor.getY() <= targetY, "Noch nicht auf Ziel-Höhe" + info(helper, npc));
+            helper.assertTrue(job.tunneler().dug >= 10, "Zu wenig gegraben" + info(helper, npc));
+            int iron = Inv.countAll(npc, s -> s.is(Items.RAW_IRON));
+            int coal = Inv.countAll(npc, s -> s.is(Items.COAL));
+            helper.assertTrue(iron >= 2 && coal >= 1, "Erze nicht abgebaut (Eisen " + iron + ", Kohle " + coal + ")" + info(helper, npc));
+            helper.assertTrue(npc.getHealth() >= npc.getMaxHealth() - 1.0F, "NPC hat sich verletzt" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Bergmann hat Treppe gegraben und Erze abgebaut{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 700, batch = "guard")
+    public static void guardKillsMonster(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(5, 3, 5), NpcJob.GUARD, 0.0F);
+        npc.settings.radius = 14;
+        npc.applySettings(false);
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        npc.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        Husk husk = helper.spawn(EntityType.HUSK, new BlockPos(13, 3, 13));
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            helper.assertTrue(!husk.isAlive(), "Monster lebt noch (" + husk.getHealth() + ")" + info(helper, npc));
+            helper.assertTrue(npc.isAlive(), "Wache ist gestorben");
+            NpcMod.LOGGER.info("[NpcTest] Wache hat das Monster besiegt{}", info(helper, npc));
+            cleanup(npc, husk);
+        });
+    }
+
+    // ------------------------------------------------------------------ Spieler-Modus
+
+    @GameTest(template = "flat", timeoutTicks = 200, batch = "respawn")
+    public static void playerModeRespawns(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(4, 3, 4), NpcJob.PLAYER, 0.0F);
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 10));
+        BlockPos home = npc.getHome();
+        BlockPos away = helper.absolutePos(new BlockPos(14, 3, 14));
+        npc.teleportTo(away.getX() + 0.5D, away.getY(), away.getZ() + 0.5D);
+        helper.runAfterDelay(5, () -> npc.hurt(npc.damageSources().generic(), 1000.0F));
+        helper.runAfterDelay(20, () -> {
+            helper.assertTrue(npc.isAlive() && !npc.isRemoved(), "NPC ist nicht wieder aufgetaucht");
+            helper.assertTrue(npc.blockPosition().distSqr(home) <= 4.0D, "NPC ist nicht an seiner Heimat" + info(helper, npc));
+            helper.assertTrue(npc.getHealth() == npc.getMaxHealth(), "Leben nicht aufgefüllt");
+            helper.assertTrue(Inv.count(npc.getInventory(), s -> s.is(Items.COBBLESTONE)) == 0, "Inventar wurde nicht fallen gelassen");
+            boolean dropped = !helper.getLevel().getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(away).inflate(3.0D),
+                    e -> e.getItem().is(Items.COBBLESTONE)).isEmpty();
+            helper.assertTrue(dropped, "Gegenstände liegen nicht am Todesort");
+            cleanup(npc);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 3600, batch = "playerwood")
+    public static void playerModeMakesPickaxe(GameTestHelper helper) {
+        tree(helper, 13, 13);
+        NpcEntity npc = npc(helper, new BlockPos(4, 3, 4), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            int picks = Inv.countAll(npc, s -> s.is(Items.WOODEN_PICKAXE));
+            helper.assertTrue(picks >= 1, "Noch keine Holzspitzhacke gebaut" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Holz gehackt, Werkbank und Holzspitzhacke gebaut{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 2400, batch = "house")
+    public static void playerModeBuildsHouse(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(3, 3, 3), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 32));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_DOOR));
+        npc.getInventory().addItem(new ItemStack(Items.CHEST));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        npc.getInventory().addItem(new ItemStack(Items.FURNACE));
+        npc.getInventory().addItem(new ItemStack(Items.TORCH, 4));
+        npc.getInventory().addItem(new ItemStack(Items.WHITE_BED));
+        npc.getInventory().addItem(new ItemStack(Items.STONE_PICKAXE));
+        BlockPos origin = helper.absolutePos(new BlockPos(8, 3, 8));
+        helper.runAfterDelay(2, () -> {
+            if (npc.npcBrain().job() instanceof PlayerJob pj) pj.debugBuildHouse(origin);
+        });
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            PlayerJob pj = npc.npcBrain().job() instanceof PlayerJob p ? p : null;
+            helper.assertTrue(pj != null && pj.isHouseBuilt(), "Haus noch nicht fertig" + info(helper, npc));
+            ServerLevel level = helper.getLevel();
+            int walls = 0;
+            for (int dx = 0; dx < 7; dx++) {
+                for (int dz = 0; dz < 7; dz++) {
+                    for (int dy = 0; dy < 3; dy++) {
+                        if (level.getBlockState(origin.offset(dx, dy, dz)).is(Blocks.COBBLESTONE)) walls++;
+                    }
+                }
+            }
+            int roof = 0;
+            for (int dx = 0; dx < 7; dx++) {
+                for (int dz = 0; dz < 7; dz++) {
+                    if (level.getBlockState(origin.offset(dx, 3, dz)).is(net.minecraft.tags.BlockTags.PLANKS)) roof++;
+                }
+            }
+            helper.assertTrue(walls >= 66, "Zu wenig Wände (" + walls + ")" + info(helper, npc));
+            helper.assertTrue(roof >= 45, "Dach unvollständig (" + roof + ")" + info(helper, npc));
+            helper.assertTrue(level.getBlockState(origin.offset(3, 0, 0)).getBlock() instanceof DoorBlock, "Keine Tür");
+            helper.assertTrue(pj.debugChest() != null && level.getBlockState(pj.debugChest()).getBlock() instanceof ChestBlock, "Keine Kiste");
+            helper.assertTrue(pj.debugBed() != null && level.getBlockState(pj.debugBed()).getBlock() instanceof BedBlock, "Kein Bett");
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Haus gebaut (Wände {}, Dach {}){}", walls, roof, info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 300, batch = "portal", required = false)
+    public static void playerModeUsesPortal(GameTestHelper helper) {
+        keepLoaded(helper);
+        Block obs = Blocks.OBSIDIAN;
+        helper.setBlock(new BlockPos(9, 3, 8), obs);
+        helper.setBlock(new BlockPos(10, 3, 8), obs);
+        for (int y = 4; y <= 6; y++) {
+            helper.setBlock(new BlockPos(8, y, 8), obs);
+            helper.setBlock(new BlockPos(11, y, 8), obs);
+        }
+        helper.setBlock(new BlockPos(9, 7, 8), obs);
+        helper.setBlock(new BlockPos(10, 7, 8), obs);
+        ServerLevel level = helper.getLevel();
+        var shape = PortalShape.findEmptyPortalShape(level, helper.absolutePos(new BlockPos(9, 4, 8)), Direction.Axis.X);
+        helper.assertTrue(shape.isPresent(), "Portal konnte nicht entzündet werden");
+        shape.get().createPortalBlocks();
+        NpcEntity npc = npc(helper, new BlockPos(9, 3, 4), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        UUID id = npc.getUUID();
+        helper.runAfterDelay(5, () -> {
+            BlockPos inside = helper.absolutePos(new BlockPos(9, 4, 8));
+            npc.teleportTo(inside.getX() + 0.5D, inside.getY(), inside.getZ() + 0.5D);
+        });
+        helper.succeedWhen(() -> {
+            ServerLevel nether = level.getServer().getLevel(Level.NETHER);
+            helper.assertTrue(nether != null, "Kein Nether");
+            Entity there = nether.getEntity(id);
+            helper.assertTrue(npc.isRemoved() && there instanceof NpcEntity, "NPC ist nicht in den Nether gereist" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: durchs Netherportal gereist nach {}", there.blockPosition().toShortString());
+            there.discard();
+        });
+    }
+}

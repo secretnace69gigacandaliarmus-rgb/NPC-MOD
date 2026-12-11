@@ -54,6 +54,18 @@ import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ServerLevelAccessor;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.BlockUtil;
+import net.minecraft.core.Direction;
+import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.level.gameevent.GameEvent;
+import net.minecraft.world.level.portal.PortalInfo;
+import net.minecraftforge.common.util.ITeleporter;
+import de.nacedev.npcmod.entity.job.player.PlayerJob;
+import java.util.Optional;
+import java.util.function.Function;
 
 import javax.annotation.Nullable;
 import java.util.HashMap;
@@ -95,6 +107,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     private boolean working;
     private int workingTicks;
     private boolean applyingName;
+    private boolean respawnPending;
 
     public NpcEntity(EntityType<? extends NpcEntity> type, Level level) {
         super(type, level);
@@ -270,7 +283,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     public void setCustomName(@Nullable Component name) {
         super.setCustomName(name);
         // Umbenennen mit Namensschild: Namen in die Einstellungen uebernehmen
-        if (!applyingName && name != null && !this.level().isClientSide && !name.getString().equals(settings.name)) {
+        if (!applyingName && name != null && this.isAddedToWorld() && !this.level().isClientSide && !name.getString().equals(settings.name)) {
             settings.name = name.getString();
             applySettings(false);
         }
@@ -302,6 +315,11 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     }
 
     private void serverTick() {
+        if (respawnPending) {
+            respawnPending = false;
+            respawn();
+            return;
+        }
         if (workingTicks > 0 && --workingTicks == 0) working = false;
         if (speechTicks > 0 && --speechTicks == 0) this.entityData.set(DATA_SPEECH, "");
 
@@ -354,6 +372,47 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             p.sendSystemMessage(chatLine(text));
             break;
         }
+    }
+
+    private void respawn() {
+        BlockPos pos = getHome();
+        if (npcBrain().job() instanceof PlayerJob pj) pos = pj.respawnPos();
+        MinecraftServer server = this.level().getServer();
+        if (server != null && this.level().dimension() != Level.OVERWORLD) {
+            ServerLevel overworld = server.overworld();
+            final BlockPos target = pos;
+            Entity moved = this.changeDimension(overworld, new ITeleporter() {
+                @Override
+                public PortalInfo getPortalInfo(Entity entity, ServerLevel destWorld, Function<ServerLevel, PortalInfo> defaultPortalInfo) {
+                    return new PortalInfo(Vec3.atBottomCenterOf(target), Vec3.ZERO, entity.getYRot(), entity.getXRot());
+                }
+            });
+            if (moved instanceof NpcEntity n && n.npcBrain().job() instanceof PlayerJob pj) pj.onRespawn();
+            return;
+        }
+        this.teleportTo(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+        this.fallDistance = 0.0F;
+        this.getNavigation().stop();
+        if (npcBrain().job() instanceof PlayerJob pj) pj.onRespawn();
+    }
+
+    // ------------------------------------------------------------------ Portale
+
+    @Override
+    public boolean canChangeDimensions() {
+        return super.canChangeDimensions() && settings.job == NpcJob.PLAYER;
+    }
+
+    @Override
+    protected Optional<BlockUtil.FoundRectangle> getExitPortal(ServerLevel dest, BlockPos pos, boolean toNether, WorldBorder border) {
+        Optional<BlockUtil.FoundRectangle> found = super.getExitPortal(dest, pos, toNether, border);
+        if (found.isPresent() || settings.job != NpcJob.PLAYER) return found;
+        // Wie bei Spielern: gibt es auf der anderen Seite kein Portal, wird eins gebaut
+        Direction.Axis axis = Direction.Axis.X;
+        if (this.portalEntrancePos != null) {
+            axis = this.level().getBlockState(this.portalEntrancePos).getOptionalValue(NetherPortalBlock.AXIS).orElse(Direction.Axis.X);
+        }
+        return dest.getPortalForcer().createPortal(pos, axis);
     }
 
     // ------------------------------------------------------------------ Sprechen
@@ -523,6 +582,20 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
 
     @Override
     public void die(DamageSource source) {
+        if (!this.level().isClientSide && settings.job == NpcJob.PLAYER && !source.is(DamageTypes.GENERIC_KILL) && !this.isRemoved()) {
+            // Wie ein echter Spieler: Todesnachricht, alles fallen lassen, am Bett bzw. an der Heimat wieder auftauchen
+            MinecraftServer server = this.level().getServer();
+            if (server != null && settings.chat) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);
+            this.dropAllDeathLoot(source);
+            this.setHealth(this.getMaxHealth());
+            this.clearFire();
+            this.removeAllEffects();
+            this.setTarget(null);
+            this.getNavigation().stop();
+            this.gameEvent(GameEvent.ENTITY_DIE);
+            this.respawnPending = true;
+            return;
+        }
         if (!this.level().isClientSide && settings.chat && (settings.job == NpcJob.PLAYER || settings.job == NpcJob.FOLLOW)) {
             MinecraftServer server = this.level().getServer();
             if (server != null) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);

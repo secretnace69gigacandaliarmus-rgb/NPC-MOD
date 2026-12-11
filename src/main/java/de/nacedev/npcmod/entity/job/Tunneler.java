@@ -66,6 +66,9 @@ public final class Tunneler {
     private int sinceTorch;
     private int standFails;
     private Predicate<BlockState> wanted = BlockRules::isOre;
+    /** Lava mit dem Wassereimer zu Obsidian machen (Spieler-Modus, fuer das Netherportal). */
+    public boolean convertLava;
+    public int lavaConverted;
 
     public Tunneler(NpcEntity npc, Mover mover, BlockWorker worker) {
         this.npc = npc;
@@ -156,7 +159,11 @@ public final class Tunneler {
         }
         standFails = 0;
 
-        // 3) Naechsten Schritt planen
+        // 3) Naechsten Schritt planen (vorher ggf. Lava mit Wasser loeschen)
+        if (planNext == null && convertLava && Inv.count(npc.getInventory(), i -> i.is(Items.WATER_BUCKET)) > 0 && convertLavaAhead(level)) {
+            scanOres(level);
+            return RUNNING;
+        }
         if (planNext == null && !makePlan(level)) return turnOrBlock();
         npc.setStatus(mode == MODE_STAIRS ? "Gräbt eine Treppe nach unten (Y " + cursor.getY() + ")" : "Gräbt einen Stollen (Y " + cursor.getY() + ")");
 
@@ -258,6 +265,50 @@ public final class Tunneler {
         plan.addAll(clear);
         planNext = next;
         return true;
+    }
+
+    /** Lava vor dem Stollen mit Wasser in Obsidian (Quelle) bzw. Bruchstein (fliessend) verwandeln. */
+    private boolean convertLavaAhead(ServerLevel level) {
+        List<BlockPos> clear = new ArrayList<>(3);
+        if (mode == MODE_STAIRS) {
+            BlockPos next = cursor.relative(dir).below();
+            clear.add(next.above(2));
+            clear.add(next.above());
+            clear.add(next);
+            clear.add(next.below());
+        } else {
+            BlockPos next = cursor.relative(dir);
+            clear.add(next.above());
+            clear.add(next);
+            clear.add(next.below());
+        }
+        boolean any = false;
+        for (BlockPos p : clear) {
+            for (Direction d : Direction.values()) {
+                BlockPos n = p.relative(d);
+                BlockState s = level.getBlockState(n);
+                if (!BlockRules.isLava(s) || Mover.eyeDistSqr(npc, n) > 36.0D) continue;
+                boolean source = s.getFluidState().isSource();
+                level.setBlock(n, source ? net.minecraft.world.level.block.Blocks.OBSIDIAN.defaultBlockState()
+                        : net.minecraft.world.level.block.Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.levelEvent(1501, n, 0);
+                if (source) lavaConverted++;
+                any = true;
+            }
+            BlockState self = level.getBlockState(p);
+            if (BlockRules.isLava(self)) {
+                level.setBlock(p, self.getFluidState().isSource() ? net.minecraft.world.level.block.Blocks.OBSIDIAN.defaultBlockState()
+                        : net.minecraft.world.level.block.Blocks.COBBLESTONE.defaultBlockState(), 3);
+                level.levelEvent(1501, p, 0);
+                any = true;
+            }
+        }
+        if (any) {
+            npc.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+            level.playSound(null, npc.blockPosition(), net.minecraft.sounds.SoundEvents.BUCKET_EMPTY, net.minecraft.sounds.SoundSource.NEUTRAL, 1.0F, 1.0F);
+            npc.setStatus("Löscht Lava mit Wasser");
+        }
+        return any;
     }
 
     /** Liegt neben dem Block eine Fluessigkeit, die in den Stollen laufen wuerde? */
