@@ -484,7 +484,7 @@ public final class NpcGameTests {
         playerModeWalksAroundWallToTree(helper);
     }
 
-    @GameTest(template = "flat", timeoutTicks = 3000, batch = "housesite2", required = false)
+    @GameTest(template = "field", timeoutTicks = 3000, batch = "housesite2", required = false)
     public static void playerModeFindsSiteAndBuildsHouse2(GameTestHelper helper) {
         playerModeFindsSiteAndBuildsHouse(helper);
     }
@@ -507,10 +507,10 @@ public final class NpcGameTests {
         });
     }
 
-    @GameTest(template = "flat", timeoutTicks = 3000, batch = "housesite")
+    @GameTest(template = "field", timeoutTicks = 3000, batch = "housesite")
     public static void playerModeFindsSiteAndBuildsHouse(GameTestHelper helper) {
         helper.getLevel().setDayTime(1000);
-        NpcEntity npc = npc(helper, new BlockPos(10, 3, 10), NpcJob.PLAYER, 0.0F);
+        NpcEntity npc = npc(helper, new BlockPos(18, 6, 18), NpcJob.PLAYER, 0.0F);
         npc.settings.chat = false;
         npc.applySettings(false);
         ironGear(npc);

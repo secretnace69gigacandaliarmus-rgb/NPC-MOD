@@ -91,6 +91,14 @@ def main():
     layer(b, 20, 20, 1, "minecraft:grass_block")
     write_structure(os.path.join(root, "flat.nbt"), (20, 12, 20), b)
 
+    # field: grosses Feld (Stein, Erde, Gras), damit der NPC selbst einen Bauplatz findet; NPC steht auf y = 6
+    b = {}
+    for y in range(0, 3):
+        layer(b, 36, 36, y, "minecraft:stone")
+    layer(b, 36, 36, 3, "minecraft:dirt")
+    layer(b, 36, 36, 4, "minecraft:grass_block")
+    write_structure(os.path.join(root, "field.nbt"), (36, 16, 36), b)
+
     # mine: 17 Schichten Stein, darueber Erde und Gras, NPC steht auf y = 20
     b = {}
     for y in range(0, 17):
