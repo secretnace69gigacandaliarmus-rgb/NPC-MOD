@@ -606,7 +606,7 @@ public class PlayerJob extends Job {
         // 3b) Eigenes Sozialleben
         Step social = socialStep();
         if (social != null) return social;
-        if (debugSocialOnly) return new PlayerSteps.Stroll(this, base());
+        if (debugSocialOnly) return null;
         // 4) Schnelles Craften ohne Werkbank
         quickCraft();
         if (!hasTable() && count(s -> s.is(ItemTags.PLANKS)) >= 4) return new CraftStep(this, Recipes.CRAFTING_TABLE, 1);
