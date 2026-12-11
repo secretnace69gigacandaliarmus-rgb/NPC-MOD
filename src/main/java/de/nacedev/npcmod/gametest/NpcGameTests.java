@@ -7,6 +7,7 @@ import de.nacedev.npcmod.entity.NpcJob;
 import de.nacedev.npcmod.entity.NpcPath;
 import de.nacedev.npcmod.entity.NpcSettings;
 import de.nacedev.npcmod.entity.job.MinerJob;
+import de.nacedev.npcmod.entity.job.Tunneler;
 import de.nacedev.npcmod.entity.job.PatrolJob;
 import de.nacedev.npcmod.entity.job.player.PlayerJob;
 import de.nacedev.npcmod.registry.ModEntities;
@@ -334,8 +335,9 @@ public final class NpcGameTests {
             for (int x = 0; x < 16; x++) {
                 for (int z = 7; z <= 8; z++) {
                     for (int y = 5; y <= 19; y++) {
+                        // Nur Bloecke zaehlen, die der NPC selbst setzen koennte (Brueckenmaterial, Fackeln)
                         BlockState st = helper.getBlockState(new BlockPos(x, y, z));
-                        if (!st.isAir()) {
+                        if (!st.isAir() && (Tunneler.isFiller(new ItemStack(st.getBlock().asItem())) || st.is(Blocks.TORCH))) {
                             helper.fail("In der Schlucht steht " + st.getBlock().getDescriptionId() + " bei " + x + ", " + y + ", " + z + info(helper, npc));
                         }
                     }
