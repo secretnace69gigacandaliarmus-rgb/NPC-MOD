@@ -545,19 +545,25 @@ public final class NpcGameTests {
     public static void chatCommands(GameTestHelper helper) {
         NpcEntity npc = npc(helper, new BlockPos(5, 3, 5), NpcJob.STAND, 0.0F);
         npc.settings.name = "Bruno";
+        npc.settings.chat = false;
         npc.applySettings(false);
-        net.minecraft.server.level.ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        // Ein Spieler-Objekt nur fuer den Test (nicht in der Welt)
+        net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Tester"));
         BlockPos p = helper.absolutePos(new BlockPos(7, 3, 5));
-        player.teleportTo(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
+        player.setPos(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
+        npc.setOwnerId(player.getUUID());
         helper.runAfterDelay(2, () -> {
             npc.npcBrain().onChat(player, "Bruno, folge mir!");
             helper.assertTrue(npc.settings.job == NpcJob.FOLLOW && player.getUUID().equals(npc.getOwnerId()), "Folgt nicht nach \"folge mir\"");
             npc.npcBrain().onChat(player, "Bruno warte hier");
             helper.assertTrue(npc.settings.job == NpcJob.STAND, "Bleibt nicht stehen nach \"warte\"");
+            npc.say("");
             npc.npcBrain().onChat(player, "Bruno, wie geht's?");
             helper.assertTrue(!npc.getSpeech().isEmpty(), "Keine Antwort");
-            npc.npcBrain().onChat(player, "Ich rede mit jemand anderem");
-            helper.getLevel().getServer().getPlayerList().remove(player);
+            String before = npc.getSpeech();
+            npc.npcBrain().onChat(player, "Ich rede mit jemand ganz anderem");
+            helper.assertTrue(before.equals(npc.getSpeech()), "Antwortet, obwohl er nicht gemeint ist");
             cleanup(npc);
             helper.succeed();
         });

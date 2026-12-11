@@ -65,6 +65,7 @@ public final class Tunneler {
     private final ArrayDeque<BlockPos> ores = new ArrayDeque<>();
     private int sinceTorch;
     private int standFails;
+    private int bridges;
     private Predicate<BlockState> wanted = BlockRules::isOre;
     /** Lava mit dem Wassereimer zu Obsidian machen (Spieler-Modus, fuer das Netherportal). */
     public boolean convertLava;
@@ -204,10 +205,13 @@ public final class Tunneler {
         // 5) Boden sichern (Bruecke ueber Luecken)
         BlockPos floor = next.below();
         if (!BlockRules.solidGround(level, floor)) {
-            if (BlockRules.isLava(level.getBlockState(floor)) || !placeFiller(floor)) {
+            // Hoechstens ein paar Bloecke Bruecke am Stueck, sonst ausweichen (nicht ins Leere bauen)
+            if (BlockRules.isLava(level.getBlockState(floor)) || bridges >= 4 || !placeFiller(floor)) {
                 planNext = null;
+                bridges = 0;
                 return turnOrBlock();
             }
+            bridges++;
             return RUNNING;
         }
 
@@ -229,6 +233,7 @@ public final class Tunneler {
         dug++;
         segment++;
         blockedTurns = 0;
+        if (BlockRules.solidGround(level, next.below(2)) || !BlockRules.isFluid(level.getBlockState(next.below(2))) && !level.getBlockState(next.below(2)).isAir()) bridges = 0;
         if (dug % 4 == 0) addTrail(cursor);
         scanOres(level);
         maybeTorch(level);

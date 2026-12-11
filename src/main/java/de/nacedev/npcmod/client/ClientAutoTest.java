@@ -160,6 +160,7 @@ public final class ClientAutoTest {
             for (int z = -12; z <= 12; z++) {
                 level.setBlock(c.offset(x, -1, z), Blocks.GRASS_BLOCK.defaultBlockState(), 3);
                 level.setBlock(c.offset(x, -2, z), Blocks.DIRT.defaultBlockState(), 3);
+                for (int y = -12; y <= -3; y++) level.setBlock(c.offset(x, y, z), Blocks.STONE.defaultBlockState(), 2);
                 for (int y = 0; y <= 6; y++) level.setBlock(c.offset(x, y, z), Blocks.AIR.defaultBlockState(), 3);
             }
         }

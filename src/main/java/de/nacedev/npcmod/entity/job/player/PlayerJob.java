@@ -143,11 +143,26 @@ public class PlayerJob extends Job {
     }
 
     /** Merkt sich, wo er gestorben ist (um seine Sachen wieder einzusammeln). */
-    public void onDeath(BlockPos pos) {
-        if (npc.level().dimension() == Level.OVERWORLD) {
-            deathPos = pos.immutable();
-            deathTime = npc.level().getGameTime();
+    private int recentDeaths;
+    private long firstRecentDeath;
+
+    public void onDeath(BlockPos pos, net.minecraft.world.damagesource.DamageSource source) {
+        long now = npc.level().getGameTime();
+        if (now - firstRecentDeath > 6000L) {
+            firstRecentDeath = now;
+            recentDeaths = 0;
         }
+        recentDeaths++;
+        deathPos = null;
+        // Nicht zurueck in Lava, in die Tiefe oder ins Nichts laufen - und nach mehreren Toden aufgeben
+        boolean dangerous = source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) || source.is(net.minecraft.tags.DamageTypeTags.IS_FIRE)
+                || source.is(net.minecraft.world.damagesource.DamageTypes.FELL_OUT_OF_WORLD) || source.is(net.minecraft.tags.DamageTypeTags.IS_DROWNING)
+                || source.is(net.minecraft.world.damagesource.DamageTypes.LAVA);
+        if (npc.level().dimension() == Level.OVERWORLD && !dangerous && recentDeaths <= 2) {
+            deathPos = pos.immutable();
+            deathTime = now;
+        }
+        if (recentDeaths == 3) chatMaybe("Ich bin zu oft gestorben. Ich passe jetzt besser auf.");
     }
 
     public void onRespawn() {
@@ -438,7 +453,7 @@ public class PlayerJob extends Job {
         if (deathPos != null) {
             BlockPos d = deathPos;
             deathPos = null;
-            if (now - deathTime < 5000L && d.distSqr(npc.blockPosition()) < 96 * 96 && !level.isNight()) {
+            if (now - deathTime < 5000L && d.distSqr(npc.blockPosition()) < 96 * 96 && !level.isNight() && d.getY() >= npc.getBlockY() - 4) {
                 chatMaybe("Ich hole meine Sachen zurück!");
                 return new PlayerSteps.Recover(this, d);
             }
@@ -476,7 +491,7 @@ public class PlayerJob extends Job {
             if (cobble < 12) return new PlayerSteps.Mine(this, Math.max(level.getMinBuildHeight() + 8, home().getY() - 8),
                     () -> count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS)) >= 20, "Baut Stein ab", false);
         }
-        if (count(s -> s.is(Items.STICK)) < 2 && logs + planks == 0) return new PlayerSteps.GatherWood(this, 1);
+        if (pick <= 1 && count(s -> s.is(Items.STICK)) < 2 && logs + planks == 0) return new PlayerSteps.GatherWood(this, 1);
         // Eisen fuer Werkzeug und Ruestung
         int ironNeed = ironStillNeeded();
         int ironHave = count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON));

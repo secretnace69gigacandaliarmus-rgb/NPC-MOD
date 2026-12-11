@@ -101,9 +101,9 @@ public final class Mover {
                 nav.moveTo(path, speed);
             }
             if (nav.isDone()) {
-                // Kein Weg (mehr): die letzten Bloecke direkt ansteuern
+                // Kein Weg (mehr): die letzten Bloecke direkt ansteuern (aber nie in die Tiefe)
                 Vec3 c = Vec3.atBottomCenterOf(pos);
-                if (npc.position().distanceToSqr(c) < 16.0D) npc.getMoveControl().setWantedPosition(c.x, c.y, c.z, speed);
+                if (npc.position().distanceToSqr(c) < 16.0D && c.y >= npc.getY() - 1.0D) npc.getMoveControl().setWantedPosition(c.x, c.y, c.z, speed);
             }
         }
         if (++checkTimer >= 40) {

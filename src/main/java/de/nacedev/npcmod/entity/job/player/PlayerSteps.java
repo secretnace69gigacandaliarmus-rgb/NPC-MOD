@@ -247,7 +247,8 @@ final class PlayerSteps {
             npc.setStatus(name());
             if (++timer > 1200) return FAILED;
             if (!arrived) {
-                int r = job.mover().near(where, 3.0D, true);
+                if (npc.hurtTime > 0) return FAILED;
+                int r = job.mover().near(where, 3.0D, false);
                 if (r == Mover.FAILED) return FAILED;
                 if (r == Mover.ARRIVED) {
                     arrived = true;
