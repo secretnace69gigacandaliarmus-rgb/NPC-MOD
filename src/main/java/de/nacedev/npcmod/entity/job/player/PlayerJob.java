@@ -211,9 +211,9 @@ public class PlayerJob extends Job {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
                     int x = h.getX() + dx, z = h.getZ() + dz;
                     if (!level.hasChunk(x >> 4, z >> 4)) continue;
-                    int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    int y = de.nacedev.npcmod.util.BlockRules.standY(level, x, z, h.getY(), 3, 4);
+                    if (y == Integer.MIN_VALUE) continue;
                     BlockPos p = new BlockPos(x, y, z);
-                    if (Math.abs(y - h.getY()) > 6) continue;
                     if (okEntrance(level, p, dir)) {
                         mineEntrance = p;
                         return p;

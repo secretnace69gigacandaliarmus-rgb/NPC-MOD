@@ -101,7 +101,7 @@ final class HouseBuilder implements Step {
                 double a = i * Math.PI / 8.0D + r * 0.37D;
                 int x0 = center.getX() + (int) Math.round(Math.cos(a) * r) - SIZE / 2;
                 int z0 = center.getZ() + (int) Math.round(Math.sin(a) * r) - SIZE / 2;
-                BlockPos o = checkSite(level, x0, z0, avoid);
+                BlockPos o = checkSite(level, x0, z0, avoid, center.getY());
                 if (o != null) return o;
             }
         }
@@ -109,14 +109,15 @@ final class HouseBuilder implements Step {
     }
 
     @Nullable
-    private static BlockPos checkSite(ServerLevel level, int x0, int z0, BlockPos avoid) {
+    private static BlockPos checkSite(ServerLevel level, int x0, int z0, BlockPos avoid, int aroundY) {
         int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
         for (int dx = -1; dx <= SIZE; dx++) {
             for (int dz = -1; dz <= SIZE; dz++) {
                 int x = x0 + dx, z = z0 + dz;
                 if (Math.abs(x - avoid.getX()) <= 3 && Math.abs(z - avoid.getZ()) <= 3) return null;
                 if (!level.hasChunk(x >> 4, z >> 4)) return null;
-                int h = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                int h = BlockRules.standY(level, x, z, aroundY, 5, 5);
+                if (h == Integer.MIN_VALUE) return null;
                 BlockState top = level.getBlockState(new BlockPos(x, h - 1, z));
                 if (BlockRules.isFluid(top) || top.is(BlockTags.LOGS) || top.is(BlockTags.LEAVES)) return null;
                 if (dx >= 0 && dx < SIZE && dz >= 0 && dz < SIZE) {

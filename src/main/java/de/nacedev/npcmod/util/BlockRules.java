@@ -59,6 +59,20 @@ public final class BlockRules {
         return (s.isAir() || s.canBeReplaced()) && s.getFluidState().isEmpty();
     }
 
+    /**
+     * Hoehe, auf der man in dieser Saeule stehen kann (fester Boden, 2 Bloecke frei), gesucht von oben nach unten
+     * im Bereich aroundY-down .. aroundY+up. Integer.MIN_VALUE, wenn nichts passt.
+     */
+    public static int standY(BlockGetter level, int x, int z, int aroundY, int up, int down) {
+        BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos();
+        for (int y = aroundY + up; y >= aroundY - down; y--) {
+            m.set(x, y, z);
+            if (!passableAir(level.getBlockState(m)) || !passableAir(level.getBlockState(m.above()))) continue;
+            if (solidGround(level, m.below())) return y;
+        }
+        return Integer.MIN_VALUE;
+    }
+
     public static boolean solidGround(BlockGetter level, BlockPos pos) {
         BlockState s = level.getBlockState(pos);
         return s.isFaceSturdy(level, pos, net.minecraft.core.Direction.UP) && s.getFluidState().isEmpty();

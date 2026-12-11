@@ -437,6 +437,32 @@ public final class NpcGameTests {
         });
     }
 
+    @GameTest(template = "flat", timeoutTicks = 3000, batch = "housesite")
+    public static void playerModeFindsSiteAndBuildsHouse(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = npc(helper, new BlockPos(10, 3, 10), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        ironGear(npc);
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 32));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_DOOR));
+        npc.getInventory().addItem(new ItemStack(Items.CHEST));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        npc.getInventory().addItem(new ItemStack(Items.FURNACE));
+        npc.getInventory().addItem(new ItemStack(Items.WHITE_BED));
+        npc.getInventory().addItem(new ItemStack(Items.STICK, 8));
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            PlayerJob pj = npc.npcBrain().job() instanceof PlayerJob p ? p : null;
+            helper.assertTrue(pj != null && pj.isHouseBuilt(), "Haus noch nicht fertig" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Bauplatz selbst gefunden und Haus gebaut{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
     @GameTest(template = "flat", timeoutTicks = 2400, batch = "house")
     public static void playerModeBuildsHouse(GameTestHelper helper) {
         NpcEntity npc = npc(helper, new BlockPos(3, 3, 3), NpcJob.PLAYER, 0.0F);

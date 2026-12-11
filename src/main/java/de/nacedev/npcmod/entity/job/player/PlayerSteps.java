@@ -567,7 +567,8 @@ final class PlayerSteps {
                     double a = i * Math.PI / 4.0D;
                     int x = near.getX() + (int) Math.round(Math.cos(a) * r);
                     int z = near.getZ() + (int) Math.round(Math.sin(a) * r);
-                    int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    int y = BlockRules.standY(level, x, z, near.getY(), 4, 6);
+                    if (y == Integer.MIN_VALUE) continue;
                     BlockPos b = new BlockPos(x, y, z);
                     if (ok(level, b)) return b;
                 }
