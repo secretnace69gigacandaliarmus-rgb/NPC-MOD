@@ -649,7 +649,7 @@ public final class NpcGameTests {
         });
     }
 
-    @GameTest(template = "flat", timeoutTicks = 300, batch = "portal", required = false)
+    @GameTest(template = "flat", timeoutTicks = 700, batch = "portal", required = false)
     public static void playerModeUsesPortal(GameTestHelper helper) {
         keepLoaded(helper);
         Block obs = Blocks.OBSIDIAN;

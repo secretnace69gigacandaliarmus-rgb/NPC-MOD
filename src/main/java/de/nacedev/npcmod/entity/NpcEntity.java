@@ -614,6 +614,38 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         }
     }
 
+    /**
+     * Wie ein Spieler, der an einer Kante vorsichtig ist: der NPC laeuft oder rutscht nie in eine Tiefe,
+     * aus der ein Sturz weh tun wuerde (bis 3 Bloecke nach unten sind erlaubt). Rueckstoss bei Treffern wirkt normal.
+     */
+    @Override
+    public void move(net.minecraft.world.entity.MoverType type, Vec3 delta) {
+        if (type == net.minecraft.world.entity.MoverType.SELF && !this.level().isClientSide && (delta.x != 0.0D || delta.z != 0.0D)) {
+            delta = this.backOffFromDeepDrop(delta);
+        }
+        super.move(type, delta);
+    }
+
+    private Vec3 backOffFromDeepDrop(Vec3 d) {
+        if (this.fallDistance > 3.0F || this.isInWater() || this.isInLava() || this.isPassenger() || this.isFallFlying()
+                || this.isNoGravity() || this.noPhysics || this.hurtTime > 0 || this.isSleeping() || this.onClimbable()) {
+            return d;
+        }
+        if (this.hasGroundBelow(d.x, d.z)) return d;
+        // Wenigstens die Richtung behalten, die noch sicher ist (an der Kante entlang)
+        boolean x = d.x != 0.0D && this.hasGroundBelow(d.x, 0.0D);
+        boolean z = d.z != 0.0D && this.hasGroundBelow(0.0D, d.z);
+        return new Vec3(x ? d.x : 0.0D, d.y, z ? d.z : 0.0D);
+    }
+
+    /** Liegt unter den Fuessen an dieser Stelle hoechstens 3,5 Bloecke tiefer fester Boden (oder Wasser)? */
+    private boolean hasGroundBelow(double dx, double dz) {
+        AABB b = this.getBoundingBox();
+        AABB probe = new AABB(b.minX + dx, b.minY - 3.5D, b.minZ + dz, b.maxX + dx, b.minY - 1.0E-4D, b.maxZ + dz);
+        if (!this.level().noCollision(this, probe)) return true;
+        return this.level().containsAnyLiquid(probe) && !this.level().getBlockStates(probe).anyMatch(s -> s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA));
+    }
+
     /** NPCs zertrampeln keine Felder (sonst macht der Bauer seine eigene Ernte kaputt). */
     @Override
     public boolean canTrample(net.minecraft.world.level.block.state.BlockState state, BlockPos pos, float fallDistance) {
