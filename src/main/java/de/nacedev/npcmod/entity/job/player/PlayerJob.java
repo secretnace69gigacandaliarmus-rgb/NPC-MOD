@@ -717,6 +717,15 @@ public class PlayerJob extends Job {
         goal = current.name();
     }
 
+    /** Nur fuer Tests: so tun, als waere das Haus schon gebaut. */
+    public void debugSkipHouse() {
+        houseBuilt = true;
+    }
+
+    public boolean isPortalBuilt() {
+        return portalBuilt;
+    }
+
     public boolean isHouseBuilt() {
         return houseBuilt;
     }
@@ -732,7 +741,10 @@ public class PlayerJob extends Job {
     }
 
     public String debugGoal() {
-        return goal + (current != null ? " [" + current.name() + "]" : "");
+        return goal + (current != null ? " [" + current.name() + "]" : "")
+                + (cutter.active() ? " Baum=" + cutter.base().toShortString() : "")
+                + (badTrees.isEmpty() ? "" : " Fehlbäume=" + badTrees.size())
+                + (mine.started() ? " Mine=" + mine.cursor.toShortString() : "");
     }
 
     // ------------------------------------------------------------------ Verwaltung

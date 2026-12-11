@@ -419,6 +419,24 @@ public final class NpcGameTests {
         });
     }
 
+    @GameTest(template = "flat", timeoutTicks = 2400, batch = "aroundwall")
+    public static void playerModeWalksAroundWallToTree(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        for (int x = 0; x <= 13; x++) helper.setBlock(new BlockPos(x, 3, 8), Blocks.OAK_PLANKS);
+        tree(helper, 12, 13);
+        NpcEntity npc = npc(helper, new BlockPos(8, 3, 4), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            int logs = Inv.countAll(npc, s -> s.is(ItemTags.LOGS)) + Inv.countAll(npc, s -> s.is(ItemTags.PLANKS)) / 4
+                    + Inv.countAll(npc, s -> s.is(Items.WOODEN_PICKAXE)) * 2;
+            helper.assertTrue(logs >= 3, "Kein Holz vom Baum hinter der Mauer" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: um die Mauer herum zum Baum gelaufen{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
     @GameTest(template = "flat", timeoutTicks = 2400, batch = "house")
     public static void playerModeBuildsHouse(GameTestHelper helper) {
         NpcEntity npc = npc(helper, new BlockPos(3, 3, 3), NpcJob.PLAYER, 0.0F);
@@ -465,6 +483,83 @@ public final class NpcGameTests {
             helper.assertTrue(pj.debugBed() != null && level.getBlockState(pj.debugBed()).getBlock() instanceof BedBlock, "Kein Bett");
             NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Haus gebaut (Wände {}, Dach {}){}", walls, roof, info(helper, npc));
             cleanup(npc);
+        });
+    }
+
+    private static void ironGear(NpcEntity npc) {
+        npc.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        npc.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        npc.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        npc.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        npc.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        npc.getInventory().addItem(new ItemStack(Items.IRON_SWORD));
+        npc.getInventory().addItem(new ItemStack(Items.DIAMOND_PICKAXE));
+        npc.getInventory().addItem(new ItemStack(Items.BREAD, 16));
+    }
+
+    @GameTest(template = "mine", timeoutTicks = 9000, batch = "obsidian")
+    public static void playerModeMakesObsidian(GameTestHelper helper) {
+        // Lavaquellen direkt neben der Treppe (Schritt k steht auf (8, 20-k, 3+k), gegraben wird (8, 19-k, 4+k) und darueber)
+        for (int k = 1; k <= 10; k++) {
+            BlockPos lava = new BlockPos(k % 2 == 0 ? 9 : 7, 19 - k, 4 + k);
+            helper.setBlock(lava, Blocks.LAVA);
+        }
+        NpcEntity npc = npc(helper, new BlockPos(8, 20, 3), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        ironGear(npc);
+        npc.getInventory().addItem(new ItemStack(Items.WATER_BUCKET));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        if (npc.npcBrain().job() instanceof PlayerJob pj) pj.debugSkipHouse();
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            int obs = Inv.countAll(npc, s -> s.is(Items.OBSIDIAN));
+            helper.assertTrue(obs >= 10, "Noch nicht genug Obsidian (" + obs + ")" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Lava mit Wasser zu Obsidian gemacht und abgebaut ({}){}", obs, info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 2000, batch = "buildportal")
+    public static void playerModeBuildsPortalAndTravels(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = npc(helper, new BlockPos(6, 3, 10), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        ironGear(npc);
+        npc.getInventory().addItem(new ItemStack(Items.OBSIDIAN, 10));
+        npc.getInventory().addItem(new ItemStack(Items.FLINT_AND_STEEL));
+        npc.getInventory().addItem(new ItemStack(Items.WATER_BUCKET));
+        UUID id = npc.getUUID();
+        if (npc.npcBrain().job() instanceof PlayerJob pj) pj.debugSkipHouse();
+        helper.succeedWhen(() -> {
+            ServerLevel nether = helper.getLevel().getServer().getLevel(Level.NETHER);
+            Entity there = nether != null ? nether.getEntity(id) : null;
+            helper.assertTrue(npc.isRemoved() && there instanceof NpcEntity, "Portal noch nicht gebaut/benutzt" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Netherportal selbst gebaut, angezündet und durchgegangen");
+            there.discard();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 60, batch = "chat")
+    public static void chatCommands(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(5, 3, 5), NpcJob.STAND, 0.0F);
+        npc.settings.name = "Bruno";
+        npc.applySettings(false);
+        net.minecraft.server.level.ServerPlayer player = helper.makeMockServerPlayerInLevel();
+        BlockPos p = helper.absolutePos(new BlockPos(7, 3, 5));
+        player.teleportTo(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
+        helper.runAfterDelay(2, () -> {
+            npc.npcBrain().onChat(player, "Bruno, folge mir!");
+            helper.assertTrue(npc.settings.job == NpcJob.FOLLOW && player.getUUID().equals(npc.getOwnerId()), "Folgt nicht nach \"folge mir\"");
+            npc.npcBrain().onChat(player, "Bruno warte hier");
+            helper.assertTrue(npc.settings.job == NpcJob.STAND, "Bleibt nicht stehen nach \"warte\"");
+            npc.npcBrain().onChat(player, "Bruno, wie geht's?");
+            helper.assertTrue(!npc.getSpeech().isEmpty(), "Keine Antwort");
+            npc.npcBrain().onChat(player, "Ich rede mit jemand anderem");
+            helper.getLevel().getServer().getPlayerList().remove(player);
+            cleanup(npc);
+            helper.succeed();
         });
     }
 

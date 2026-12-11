@@ -67,6 +67,15 @@ public final class ClientAutoTest {
 
     private static void step(Minecraft mc, MinecraftServer server) {
         UUID playerId = mc.player.getUUID();
+        if (tick > 40 && tick % 50 == 0) {
+            server.execute(() -> {
+                NpcEntity d = npc(server, 3);
+                if (d != null && d.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj) {
+                    NpcMod.LOGGER.info("[NpcClientTest] Steve t={} bei {} Status='{}' Ziel={} Info={}", tick, d.blockPosition().toShortString(),
+                            d.getStatus(), pj.debugGoal(), pj.describe());
+                }
+            });
+        }
         switch (tick) {
             case 20 -> server.execute(() -> setupScene(server, playerId));
             case 420 -> shot("1_npcs_mit_skins");
