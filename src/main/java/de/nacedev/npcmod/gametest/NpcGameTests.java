@@ -331,15 +331,19 @@ public final class NpcGameTests {
 
     // ------------------------------------------------------------------ Spieler-Modus
 
-    @GameTest(template = "flat", timeoutTicks = 200, batch = "respawn")
-    public static void playerModeRespawns(GameTestHelper helper) {
+    @GameTest(template = "flat", timeoutTicks = 600, batch = "respawn")
+    public static void playerModeRespawnsAndRecovers(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
         NpcEntity npc = npc(helper, new BlockPos(4, 3, 4), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
         npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 10));
         BlockPos home = npc.getHome();
         BlockPos away = helper.absolutePos(new BlockPos(14, 3, 14));
         npc.teleportTo(away.getX() + 0.5D, away.getY(), away.getZ() + 0.5D);
+        boolean[] respawned = {false};
         helper.runAfterDelay(5, () -> npc.hurt(npc.damageSources().generic(), 1000.0F));
-        helper.runAfterDelay(20, () -> {
+        helper.runAfterDelay(8, () -> {
             helper.assertTrue(npc.isAlive() && !npc.isRemoved(), "NPC ist nicht wieder aufgetaucht");
             helper.assertTrue(npc.blockPosition().distSqr(home) <= 4.0D, "NPC ist nicht an seiner Heimat" + info(helper, npc));
             helper.assertTrue(npc.getHealth() == npc.getMaxHealth(), "Leben nicht aufgefüllt");
@@ -347,8 +351,15 @@ public final class NpcGameTests {
             boolean dropped = !helper.getLevel().getEntitiesOfClass(ItemEntity.class, new net.minecraft.world.phys.AABB(away).inflate(3.0D),
                     e -> e.getItem().is(Items.COBBLESTONE)).isEmpty();
             helper.assertTrue(dropped, "Gegenstände liegen nicht am Todesort");
+            respawned[0] = true;
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(respawned[0], "Noch nicht gestorben/wieder aufgetaucht");
+            noErrors(helper, npc);
+            int cobble = Inv.count(npc.getInventory(), s -> s.is(Items.COBBLESTONE));
+            helper.assertTrue(cobble >= 10, "Sachen nach dem Tod nicht wieder eingesammelt (" + cobble + ")" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: gestorben, an der Heimat aufgetaucht und Sachen zurückgeholt{}", info(helper, npc));
             cleanup(npc);
-            helper.succeed();
         });
     }
 

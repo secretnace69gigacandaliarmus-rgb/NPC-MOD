@@ -73,7 +73,16 @@ public final class NpcSkins {
     public static ResourceLocation texture(NpcEntity npc) {
         Entry e = entry(npc.getSkinSource());
         if (e != null && e.state == State.READY && e.texture != null) return e.texture;
-        return DefaultPlayerSkin.getDefaultSkin(npc.getUUID());
+        ResourceLocation def = DefaultPlayerSkin.getDefaultSkin(npc.getUUID());
+        // Standard-Skin passend zum eingestellten Modell (schmal/breit)
+        int model = npc.getSkinModel();
+        if (model == NpcSettings.MODEL_SLIM && def.getPath().contains("/wide/")) {
+            return new ResourceLocation(def.getNamespace(), def.getPath().replace("/wide/", "/slim/"));
+        }
+        if (model == NpcSettings.MODEL_CLASSIC && def.getPath().contains("/slim/")) {
+            return new ResourceLocation(def.getNamespace(), def.getPath().replace("/slim/", "/wide/"));
+        }
+        return def;
     }
 
     public static boolean slim(NpcEntity npc) {

@@ -71,6 +71,11 @@ public class PlayerJob extends Job {
     long lastNetherTrip;
     long noHouseSiteUntil;
     boolean respawned;
+    @Nullable
+    BlockPos deathPos;
+    long deathTime;
+    @Nullable
+    BlockPos mineEntrance;
     final Set<String> milestones = new HashSet<>();
     final Tunneler mine;
 
@@ -137,6 +142,14 @@ public class PlayerJob extends Job {
         return home();
     }
 
+    /** Merkt sich, wo er gestorben ist (um seine Sachen wieder einzusammeln). */
+    public void onDeath(BlockPos pos) {
+        if (npc.level().dimension() == Level.OVERWORLD) {
+            deathPos = pos.immutable();
+            deathTime = npc.level().getGameTime();
+        }
+    }
+
     public void onRespawn() {
         respawned = true;
         current = null;
@@ -169,6 +182,43 @@ public class PlayerJob extends Job {
     boolean wantsGravel() {
         return portalBuilt ? false : pickTier() >= 3 && count(s -> s.is(Items.FLINT)) == 0 && !has(Items.FLINT_AND_STEEL)
                 && count(s -> s.is(Items.GRAVEL)) < 4;
+    }
+
+    /** Ein Platz fuer den Mineneingang in der Naehe der Heimat, wo natuerlicher Boden ist (nicht im Haus des Spielers). */
+    BlockPos mineEntrance() {
+        if (mineEntrance != null) return mineEntrance;
+        ServerLevel level = level();
+        net.minecraft.core.Direction dir = net.minecraft.core.Direction.fromYRot(npc.getHomeYaw());
+        BlockPos h = home();
+        for (int r = 0; r <= 16; r++) {
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                    int x = h.getX() + dx, z = h.getZ() + dz;
+                    if (!level.hasChunk(x >> 4, z >> 4)) continue;
+                    int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                    BlockPos p = new BlockPos(x, y, z);
+                    if (Math.abs(y - h.getY()) > 6) continue;
+                    if (okEntrance(level, p, dir)) {
+                        mineEntrance = p;
+                        return p;
+                    }
+                }
+            }
+        }
+        mineEntrance = h;
+        return h;
+    }
+
+    private static boolean okEntrance(ServerLevel level, BlockPos p, net.minecraft.core.Direction dir) {
+        if (!de.nacedev.npcmod.util.BlockRules.passableAir(level.getBlockState(p))) return false;
+        if (!de.nacedev.npcmod.util.BlockRules.passableAir(level.getBlockState(p.above()))) return false;
+        for (int i = 0; i <= 3; i++) {
+            BlockPos g = p.relative(dir, i).below(i == 0 ? 1 : i);
+            net.minecraft.world.level.block.state.BlockState st = level.getBlockState(g);
+            if (!de.nacedev.npcmod.util.BlockRules.natural(level, g, st) || de.nacedev.npcmod.util.BlockRules.isFluid(st)) return false;
+        }
+        return true;
     }
 
     @Nullable
@@ -384,6 +434,15 @@ public class PlayerJob extends Job {
                     s -> s.getItem() instanceof TieredItem || s.getItem() instanceof ArmorItem || PlayerSteps.isFood(s, npc));
         }
         respawned = false;
+        // 2b) Nach dem Tod: zur Todesstelle laufen und die Sachen einsammeln (wie ein Spieler)
+        if (deathPos != null) {
+            BlockPos d = deathPos;
+            deathPos = null;
+            if (now - deathTime < 5000L && d.distSqr(npc.blockPosition()) < 96 * 96 && !level.isNight()) {
+                chatMaybe("Ich hole meine Sachen zurück!");
+                return new PlayerSteps.Recover(this, d);
+            }
+        }
         // 3) Platz im Inventar
         if (Inv.freeSlots(npc.getInventory()) <= 3) {
             dropJunk();
@@ -697,6 +756,8 @@ public class PlayerJob extends Job {
         milestones.clear();
         mine.cursor = null;
         mine.trail.clear();
+        mineEntrance = null;
+        deathPos = null;
     }
 
     @Override
@@ -734,6 +795,9 @@ public class PlayerJob extends Job {
         t.putLong("NetherSince", netherSince);
         t.putLong("LastNether", lastNetherTrip);
         t.putBoolean("Respawned", respawned);
+        putPos(t, "Death", deathPos);
+        t.putLong("DeathTime", deathTime);
+        putPos(t, "MineEntrance", mineEntrance);
         ListTag ms = new ListTag();
         for (String m : milestones) ms.add(StringTag.valueOf(m));
         t.put("Milestones", ms);
@@ -758,6 +822,9 @@ public class PlayerJob extends Job {
         netherSince = t.getLong("NetherSince");
         lastNetherTrip = t.getLong("LastNether");
         respawned = t.getBoolean("Respawned");
+        deathPos = getPos(t, "Death");
+        deathTime = t.getLong("DeathTime");
+        mineEntrance = getPos(t, "MineEntrance");
         milestones.clear();
         ListTag ms = t.getList("Milestones", Tag.TAG_STRING);
         for (int i = 0; i < ms.size(); i++) milestones.add(ms.getString(i));

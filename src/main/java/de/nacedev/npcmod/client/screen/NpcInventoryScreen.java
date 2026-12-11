@@ -62,6 +62,6 @@ public class NpcInventoryScreen extends AbstractContainerScreen<NpcInventoryMenu
         g.drawString(this.font, "Aufgabe: " + npc.getSyncedJob().title(), x, y + 11, 0x404040, false);
         String status = npc.getStatus();
         if (!status.isEmpty()) g.drawString(this.font, this.font.plainSubstrByWidth(status, 160), x, y + 22, 0x404040, false);
-        g.drawString(this.font, "Ausrüstung links, Taschen rechts", x, y + 38, 0x707070, false);
+        g.drawString(this.font, "Links: Ausrüstung", x, y + 38, 0x707070, false);
     }
 }

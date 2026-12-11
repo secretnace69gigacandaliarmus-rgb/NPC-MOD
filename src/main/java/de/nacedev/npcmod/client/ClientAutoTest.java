@@ -112,7 +112,9 @@ public final class ClientAutoTest {
                 mc.options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
                 report(mc);
             }
-            case 900 -> {
+            case 1150 -> shot("9_pfad_und_spieler_modus");
+            case 1160 -> report(mc);
+            case 1180 -> {
                 NpcMod.LOGGER.info("[NpcClientTest] fertig, beende Minecraft");
                 mc.stop();
             }
@@ -204,9 +206,30 @@ public final class ClientAutoTest {
         c3.applySettings(true);
         c3.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
         c3.setStatus("Ich bin 1,3x so groß");
+        // Pfad fuer C (wird mit dem Werkzeug in der Hand als Partikel angezeigt)
+        c3.settings.path.points.add(c.offset(2, 0, 3));
+        c3.settings.path.points.add(c.offset(6, 0, 3));
+        c3.settings.path.points.add(c.offset(6, 0, 8));
+        c3.settings.path.points.add(c.offset(-6, 0, 8));
+        c3.applySettings(false);
+
+        // D: Spieler-Modus neben einem Baum
+        for (int y = 0; y <= 4; y++) level.setBlock(c.offset(7, y, 9), Blocks.OAK_LOG.defaultBlockState(), 3);
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int y = 3; y <= 5; y++) {
+                    if (dx == 0 && dz == 0 && y <= 4) continue;
+                    level.setBlock(c.offset(7 + dx, y, 9 + dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+                }
+            }
+        }
+        NpcEntity d = spawn(level, c.offset(4, 0, 5), "Steve", "#55FFFF", "jeb_", NpcJob.PLAYER);
+        d.settings.showStatus = true;
+        d.applySettings(true);
         npcs.add(a.getUUID());
         npcs.add(b.getUUID());
         npcs.add(c3.getUUID());
+        npcs.add(d.getUUID());
         NpcMod.LOGGER.info("[NpcClientTest] Szene aufgebaut");
     }
 

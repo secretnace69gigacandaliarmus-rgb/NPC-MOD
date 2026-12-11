@@ -117,7 +117,7 @@ public class NpcRenderer extends MobRenderer<NpcEntity, PlayerModel<NpcEntity>> 
 
     @Override
     protected void scale(NpcEntity npc, PoseStack pose, float partialTick) {
-        float s = 0.9375F;
+        float s = 0.9375F * npc.getScale();
         pose.scale(s, s, s);
     }
 

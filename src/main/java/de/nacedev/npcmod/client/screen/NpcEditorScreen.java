@@ -144,16 +144,23 @@ public class NpcEditorScreen extends Screen {
         color.setTooltip(Tooltip.create(Component.literal("HTML-Farbcode wie #FF5555 oder #F55, oder ein Name wie gold, red, aqua")));
         this.addRenderableWidget(color);
 
-        this.addRenderableWidget(toggle(x, top + 82, "Name anzeigen", edit.showName, v -> edit.showName = v));
-        this.addRenderableWidget(toggle(x + 108, top + 82, "Unverwundbar", edit.invulnerable, v -> edit.invulnerable = v));
-        this.addRenderableWidget(toggle(x, top + 106, "Wehrt sich", edit.defend, v -> edit.defend = v));
-        this.addRenderableWidget(toggle(x + 108, top + 106, "Schaut Spieler an", edit.lookAtPlayers, v -> edit.lookAtPlayers = v));
-        this.addRenderableWidget(toggle(x, top + 130, "Tätigkeit zeigen", edit.showStatus, v -> edit.showStatus = v));
-        this.addRenderableWidget(toggle(x + 108, top + 130, "Items beim Tod", edit.dropItems, v -> edit.dropItems = v));
+        this.addRenderableWidget(toggle(x, top + 82, "Name zeigen", edit.showName, v -> edit.showName = v,
+                "Name über dem Kopf anzeigen"));
+        this.addRenderableWidget(toggle(x + 108, top + 82, "Unverwundbar", edit.invulnerable, v -> edit.invulnerable = v,
+                "Kann nicht verletzt werden (nur /kill oder \"Entfernen\")"));
+        this.addRenderableWidget(toggle(x, top + 106, "Wehrt sich", edit.defend, v -> edit.defend = v,
+                "Schlägt zurück, wenn er angegriffen wird"));
+        this.addRenderableWidget(toggle(x + 108, top + 106, "Schaut an", edit.lookAtPlayers, v -> edit.lookAtPlayers = v,
+                "Schaut Spieler in der Nähe an"));
+        this.addRenderableWidget(toggle(x, top + 130, "Tätigkeit", edit.showStatus, v -> edit.showStatus = v,
+                "Zeigt unter dem Namen, was er gerade macht"));
+        this.addRenderableWidget(toggle(x + 108, top + 130, "Lässt fallen", edit.dropItems, v -> edit.dropItems = v,
+                "Lässt beim Tod Inventar und Ausrüstung fallen"));
 
-        this.addRenderableWidget(toggle(x, top + 154, "Chat-Nachrichten", edit.chat, v -> edit.chat = v));
-        this.addRenderableWidget(Button.builder(Component.literal("Zu mir teleportieren"), b -> action(NpcActionPacket.TELEPORT_TO_PLAYER))
-                .bounds(x + 108, top + 154, 104, 20).build());
+        this.addRenderableWidget(toggle(x, top + 154, "Chat", edit.chat, v -> edit.chat = v,
+                "Schreibt Nachrichten in den Chat (Spieler-Modus, Antworten, Begrüßung)"));
+        this.addRenderableWidget(Button.builder(Component.literal("Zu mir holen"), b -> action(NpcActionPacket.TELEPORT_TO_PLAYER))
+                .bounds(x + 108, top + 154, 104, 20).tooltip(Tooltip.create(Component.literal("Teleportiert den NPC zu dir"))).build());
 
         this.addRenderableWidget(new AbstractSliderButton(x, top + 178, 104, 20, Component.empty(), (edit.scale - 0.25D) / 2.75D) {
             {
@@ -205,7 +212,7 @@ public class NpcEditorScreen extends Screen {
                     edit.model = v;
                     preview();
                 }));
-        this.addRenderableWidget(Button.builder(Component.literal("Vorschau / neu laden"), b -> {
+        this.addRenderableWidget(Button.builder(Component.literal("Neu laden"), b -> {
             NpcSkins.reload(edit.skin);
             preview();
         }).bounds(x, top + 106, 108, 20).tooltip(Tooltip.create(Component.literal("Lädt den Skin neu (z.B. wenn sich das Bild geändert hat)"))).build());
@@ -312,7 +319,7 @@ public class NpcEditorScreen extends Screen {
             rebuildWidgets();
         }).bounds(x + 230, ny, 70, 18).build());
 
-        MultiLineEditBox text = new MultiLineEditBox(this.font, x, top + 96, 310, 40, Component.literal("Was der NPC sagt ..."), Component.literal("Text"));
+        MultiLineEditBox text = new MultiLineEditBox(this.font, x, top + 96, 310, 36, Component.literal("Was der NPC sagt ..."), Component.literal("Text"));
         text.setCharacterLimit(Dialog.MAX_TEXT);
         text.setValue(p.text);
         text.setValueListener(v -> p.text = v);
@@ -326,12 +333,13 @@ public class NpcEditorScreen extends Screen {
         boolean cmds = info.getBoolean("Commands");
         for (int i = 0; i < Dialog.MAX_OPTIONS; i++) {
             Dialog.Option o = p.options.get(i);
-            int y = top + 140 + i * 22;
+            int y = top + 146 + i * 21;
             EditBox label = new EditBox(this.font, x, y, 112, 18, Component.literal("Antwort"));
             label.setMaxLength(Dialog.MAX_LABEL);
             label.setValue(o.label);
             label.setHint(Component.literal("Antwort " + (i + 1)));
             label.setResponder(v -> o.label = v);
+            label.moveCursorToStart();
             this.addRenderableWidget(label);
             if (!targets.contains(o.target)) o.target = Dialog.TARGET_NEXT;
             this.addRenderableWidget(CycleButton.<Integer>builder(NpcEditorScreen::targetLabel)
@@ -342,6 +350,7 @@ public class NpcEditorScreen extends Screen {
             cmd.setValue(o.command);
             cmd.setHint(Component.literal(cmds ? "/Befehl (optional)" : "Befehle: nur OP"));
             cmd.setResponder(v -> o.command = v);
+            cmd.moveCursorToStart();
             cmd.setEditable(cmds);
             cmd.setTooltip(Tooltip.create(Component.literal("Wird ausgeführt, wenn der Spieler diese Antwort wählt. {player} = Spielername. Beispiel: /give {player} diamond 1")));
             this.addRenderableWidget(cmd);
@@ -367,6 +376,12 @@ public class NpcEditorScreen extends Screen {
 
     private CycleButton<Boolean> toggle(int x, int y, String label, boolean value, java.util.function.Consumer<Boolean> set) {
         return CycleButton.onOffBuilder(value).create(x, y, 104, 20, Component.literal(label), (b, v) -> set.accept(v));
+    }
+
+    private CycleButton<Boolean> toggle(int x, int y, String label, boolean value, java.util.function.Consumer<Boolean> set, String tip) {
+        CycleButton<Boolean> b = toggle(x, y, label, value, set);
+        b.setTooltip(Tooltip.create(Component.literal(tip)));
+        return b;
     }
 
     private EditBox numberBox(int x, int y, int value, int min, int max, java.util.function.IntConsumer set) {

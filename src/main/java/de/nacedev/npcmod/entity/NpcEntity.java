@@ -586,6 +586,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             // Wie ein echter Spieler: Todesnachricht, alles fallen lassen, am Bett bzw. an der Heimat wieder auftauchen
             MinecraftServer server = this.level().getServer();
             if (server != null && settings.chat) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);
+            if (npcBrain().job() instanceof PlayerJob pj) pj.onDeath(this.blockPosition());
             this.dropAllDeathLoot(source);
             this.setHealth(this.getMaxHealth());
             this.clearFire();

@@ -131,10 +131,10 @@ public class DialogScreen extends Screen {
         g.fill(left, top, left + panelW, top + panelH, 0xE0101020);
         g.renderOutline(left, top, panelW, panelH, 0xFF7070A0);
         int px = left + 38;
-        int py = top + panelH - 8;
+        int py = top + panelH - 14;
         NpcRenderer.guiPreview = true;
         try {
-            InventoryScreen.renderEntityInInventoryFollowsMouse(g, px, py, 34, px - mouseX, py - 50 - mouseY, npc);
+            InventoryScreen.renderEntityInInventoryFollowsMouse(g, px, py, Math.min(34, (panelH - 24) / 2), px - mouseX, py - 50 - mouseY, npc);
         } finally {
             NpcRenderer.guiPreview = false;
         }

@@ -143,7 +143,7 @@ final class PlayerSteps {
             this.quota = quota;
             this.goal = goal;
             Tunneler t = job.mine;
-            if (!t.started()) t.begin(job.home(), Direction.fromYRot(npc.getHomeYaw()), targetY);
+            if (!t.started()) t.begin(job.mineEntrance(), Direction.fromYRot(npc.getHomeYaw()), targetY);
             else if (targetY < t.targetY) t.retarget(targetY);
             t.convertLava = obsidian;
             t.setWanted(s -> BlockRules.isOre(s) || (obsidian && s.is(Blocks.OBSIDIAN)) || (job.wantsGravel() && s.is(Blocks.GRAVEL)));
@@ -188,9 +188,7 @@ final class PlayerSteps {
                 }
                 default -> {
                     if (idx < 0) {
-                        int r = job.mover().stand(job.home(), false);
-                        if (r != Mover.MOVING) return blocked ? FAILED : DONE;
-                        return RUNNING;
+                        return blocked ? FAILED : DONE;
                     }
                     npc.setStatus("Kommt aus der Mine");
                     walkTrail(t.trail.get(Math.min(idx, t.trail.size() - 1)), -1);
@@ -222,6 +220,43 @@ final class PlayerSteps {
         @Override
         public void abort() {
             job.mine.interrupt();
+        }
+    }
+
+    /** Nach dem Tod: zur Todesstelle gehen und die fallen gelassenen Sachen einsammeln. */
+    static final class Recover implements Step {
+        private final PlayerJob job;
+        private final NpcEntity npc;
+        private final BlockPos where;
+        private int timer;
+        private boolean arrived;
+
+        Recover(PlayerJob job, BlockPos where) {
+            this.job = job;
+            this.npc = job.npc();
+            this.where = where;
+        }
+
+        @Override
+        public String name() {
+            return "Holt seine Sachen zurück";
+        }
+
+        @Override
+        public int tick() {
+            npc.setStatus(name());
+            if (++timer > 1200) return FAILED;
+            if (!arrived) {
+                int r = job.mover().near(where, 3.0D, true);
+                if (r == Mover.FAILED) return FAILED;
+                if (r == Mover.ARRIVED) {
+                    arrived = true;
+                    timer = 1000;
+                }
+                return RUNNING;
+            }
+            if (job.collector().tick(8.0D)) return RUNNING;
+            return timer > 1060 ? DONE : RUNNING;
         }
     }
 
