@@ -158,6 +158,10 @@ public final class Tunneler {
             if ((r == Mover.FAILED || standFails > 60) && close) {
                 npc.moveTo(cursor.getX() + 0.5D, cursor.getY(), cursor.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
                 standFails = 0;
+            } else if (standFails > 400) {
+                // Kommt gar nicht mehr an die Stollenspitze (z.B. verschuettet): diesen Stollen aufgeben
+                standFails = 0;
+                return BLOCKED;
             }
             return RUNNING;
         }
@@ -421,6 +425,12 @@ public final class Tunneler {
 
     public boolean hasFiller() {
         return Inv.count(npc.getInventory(), Tunneler::isFiller) > 0;
+    }
+
+    public String debug() {
+        if (cursor == null) return "kein Stollen";
+        return "Start=" + (trail.isEmpty() ? "?" : trail.get(0).toShortString()) + " Spitze=" + cursor.toShortString() + " Richtung=" + dir.getName()
+                + " Modus=" + mode + " Versuche=" + blockedTurns + " Gegraben=" + dug + " Spur=" + trail.size();
     }
 
     public void interrupt() {

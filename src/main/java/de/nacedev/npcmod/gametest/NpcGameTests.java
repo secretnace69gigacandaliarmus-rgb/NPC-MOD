@@ -380,7 +380,22 @@ public final class NpcGameTests {
 
     @GameTest(template = "mine", timeoutTicks = 8000, batch = "stoneage")
     public static void playerModeStoneAge(GameTestHelper helper) {
-        NpcEntity npc = npc(helper, new BlockPos(8, 20, 3), NpcJob.PLAYER, 0.0F);
+        stoneAge(helper, new BlockPos(8, 20, 3), 0.0F);
+    }
+
+    /** Wie oben, aber Blickrichtung zum nahen Rand: der Stollen stoesst schnell an und muss umdrehen. */
+    @GameTest(template = "mine", timeoutTicks = 8000, batch = "stoneage2", required = false)
+    public static void playerModeStoneAgeEdge(GameTestHelper helper) {
+        stoneAge(helper, new BlockPos(8, 20, 3), 180.0F);
+    }
+
+    @GameTest(template = "mine", timeoutTicks = 8000, batch = "stoneage3", required = false)
+    public static void playerModeStoneAgeWest(GameTestHelper helper) {
+        stoneAge(helper, new BlockPos(5, 20, 8), 90.0F);
+    }
+
+    private static void stoneAge(GameTestHelper helper, BlockPos start, float yaw) {
+        NpcEntity npc = npc(helper, start, NpcJob.PLAYER, yaw);
         npc.settings.chat = false;
         npc.applySettings(false);
         npc.getInventory().addItem(new ItemStack(Items.WOODEN_PICKAXE));

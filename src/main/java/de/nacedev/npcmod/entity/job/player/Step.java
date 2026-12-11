@@ -12,4 +12,9 @@ interface Step {
     }
 
     String name();
+
+    /** Kurzer Zustand fuer Fehlersuche (Tests). */
+    default String debug() {
+        return "";
+    }
 }

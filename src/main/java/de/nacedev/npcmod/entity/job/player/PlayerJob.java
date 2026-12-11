@@ -76,7 +76,12 @@ public class PlayerJob extends Job {
     long deathTime;
     @Nullable
     BlockPos mineEntrance;
+    /** Wie oft ein Stollen aufgegeben und neu angefangen wurde (dreht die Richtung). */
+    int mineRestarts;
+    private int mineBlockedStreak;
     final Set<String> milestones = new HashSet<>();
+    /** Die letzten Schritte (nur fuer Fehlersuche). */
+    private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     final Tunneler mine;
 
     // ------------------------------------------------------------------ Laufzeit
@@ -200,10 +205,17 @@ public class PlayerJob extends Job {
     }
 
     /** Ein Platz fuer den Mineneingang in der Naehe der Heimat, wo natuerlicher Boden ist (nicht im Haus des Spielers). */
+    /** Richtung des Stollens: Blickrichtung an der Heimat, nach gescheiterten Stollen jeweils eine Vierteldrehung weiter. */
+    net.minecraft.core.Direction mineDirection() {
+        net.minecraft.core.Direction d = net.minecraft.core.Direction.fromYRot(npc.getHomeYaw());
+        for (int i = 0; i < (mineRestarts & 3); i++) d = d.getClockWise();
+        return d;
+    }
+
     BlockPos mineEntrance() {
         if (mineEntrance != null) return mineEntrance;
         ServerLevel level = level();
-        net.minecraft.core.Direction dir = net.minecraft.core.Direction.fromYRot(npc.getHomeYaw());
+        net.minecraft.core.Direction dir = mineDirection();
         BlockPos h = home();
         for (int r = 0; r <= 16; r++) {
             for (int dx = -r; dx <= r; dx++) {
@@ -393,7 +405,28 @@ public class PlayerJob extends Job {
         }
     }
 
+    private void remember(String what) {
+        if (history.size() >= 8) history.pollFirst();
+        history.addLast(what + "@" + (level().getGameTime() % 100000L));
+    }
+
     private void finished(Step step, int result) {
+        remember(step.name() + (result == Step.DONE ? " ok" : " FEHL"));
+        if (step instanceof PlayerSteps.Mine m) {
+            if (m.blockedWithoutProgress()) {
+                // Zweimal hintereinander festgefahren: neuen Stollen an anderer Stelle in andere Richtung anfangen
+                if (++mineBlockedStreak >= 2) {
+                    mineBlockedStreak = 0;
+                    mineRestarts++;
+                    mine.cursor = null;
+                    mine.trail.clear();
+                    mineEntrance = null;
+                    remember("neuer Stollen");
+                }
+            } else if (mine.dug > m.dugAtStart) {
+                mineBlockedStreak = 0;
+            }
+        }
         if (result == Step.FAILED) {
             failures++;
             if (failures > 3) {
@@ -759,7 +792,10 @@ public class PlayerJob extends Job {
         return goal + (current != null ? " [" + current.name() + "]" : "")
                 + (cutter.active() ? " Baum=" + cutter.base().toShortString() : "")
                 + (badTrees.isEmpty() ? "" : " Fehlbäume=" + badTrees.size())
-                + (mine.started() ? " Mine=" + mine.cursor.toShortString() : "");
+                + (mine.started() ? " Mine=" + mine.cursor.toShortString() : "")
+                + (current != null && !current.debug().isEmpty() ? " Schritt={" + current.debug() + "}" : "")
+                + (mine.started() ? " Stollen={" + mine.debug() + "}" : "")
+                + " Verlauf=" + history;
     }
 
     // ------------------------------------------------------------------ Verwaltung
@@ -767,7 +803,10 @@ public class PlayerJob extends Job {
     @Override
     public void pause() {
         super.pause();
-        if (current != null) current.abort();
+        if (current != null) {
+            remember(current.name() + " unterbrochen");
+            current.abort();
+        }
         current = null;
         collector.reset();
     }
@@ -825,6 +864,7 @@ public class PlayerJob extends Job {
         putPos(t, "Death", deathPos);
         t.putLong("DeathTime", deathTime);
         putPos(t, "MineEntrance", mineEntrance);
+        t.putInt("MineRestarts", mineRestarts);
         ListTag ms = new ListTag();
         for (String m : milestones) ms.add(StringTag.valueOf(m));
         t.put("Milestones", ms);
@@ -852,6 +892,7 @@ public class PlayerJob extends Job {
         deathPos = getPos(t, "Death");
         deathTime = t.getLong("DeathTime");
         mineEntrance = getPos(t, "MineEntrance");
+        mineRestarts = t.getInt("MineRestarts");
         milestones.clear();
         ListTag ms = t.getList("Milestones", Tag.TAG_STRING);
         for (int i = 0; i < ms.size(); i++) milestones.add(ms.getString(i));

@@ -136,6 +136,7 @@ final class PlayerSteps {
         private int idx;
         private int fails;
         private boolean blocked;
+        final int dugAtStart;
 
         Mine(PlayerJob job, int targetY, BooleanSupplier quota, String goal, boolean obsidian) {
             this.job = job;
@@ -143,8 +144,11 @@ final class PlayerSteps {
             this.quota = quota;
             this.goal = goal;
             Tunneler t = job.mine;
-            if (!t.started()) t.begin(job.mineEntrance(), Direction.fromYRot(npc.getHomeYaw()), targetY);
+            if (!t.started()) t.begin(job.mineEntrance(), job.mineDirection(), targetY);
             else if (targetY < t.targetY) t.retarget(targetY);
+            // Jeder neue Versuch darf wieder in alle Richtungen probieren
+            t.blockedTurns = 0;
+            this.dugAtStart = t.dug;
             t.convertLava = obsidian;
             t.setWanted(s -> BlockRules.isOre(s) || (obsidian && s.is(Blocks.OBSIDIAN)) || (job.wantsGravel() && s.is(Blocks.GRAVEL)));
         }
@@ -220,6 +224,16 @@ final class PlayerSteps {
         @Override
         public void abort() {
             job.mine.interrupt();
+        }
+
+        /** Endete der Versuch blockiert, ohne einen einzigen Schritt weiterzukommen? */
+        boolean blockedWithoutProgress() {
+            return blocked && job.mine.dug == dugAtStart;
+        }
+
+        @Override
+        public String debug() {
+            return "Phase " + phase + " idx " + idx + "/" + job.mine.trail.size() + (blocked ? " blockiert" : "");
         }
     }
 
