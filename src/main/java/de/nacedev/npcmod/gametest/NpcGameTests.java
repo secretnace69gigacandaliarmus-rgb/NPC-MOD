@@ -692,6 +692,8 @@ public final class NpcGameTests {
         UUID id = npc.getUUID();
         helper.runAfterDelay(5, () -> {
             BlockPos inside = helper.absolutePos(new BlockPos(9, 4, 8));
+            // Stillhalten, damit der NPC nicht gleich wieder aus dem Portal laeuft (hier zaehlt nur die Reise)
+            npc.setNoAi(true);
             npc.teleportTo(inside.getX() + 0.5D, inside.getY(), inside.getZ() + 0.5D);
         });
         helper.succeedWhen(() -> {

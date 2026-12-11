@@ -14,4 +14,4 @@
 
 - **Vorsichtig:** NPCs laufen nicht in tiefe Gruben, Schluchten oder Lava.
 
-Automatische Tests in einer echten Minecraft-Welt: alle 23 bestanden (Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).
+Automatische Tests in einer echten Minecraft-Welt: alle 26 bestanden (Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).
