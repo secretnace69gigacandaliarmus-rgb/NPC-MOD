@@ -828,6 +828,8 @@ public final class SocialMind {
         boolean guilty = sm != null && chest.equals(sm.stolenFrom) && now - sm.stolenAt < DAY;
         if (guilty) {
             suspect.change(-40.0F, -60.0F);
+            // Wer nachweislich bestohlen wurde, sieht im Dieb danach einen Feind – egal wie gut man sich vorher verstand
+            if (suspect.affinity > Relation.ENEMY - 5.0F) suspect.change(Relation.ENEMY - 5.0F - suspect.affinity, 0.0F);
             remember(Memory.Kind.STOLE_FROM_ME, suspect.id, suspect.name, null, "");
             shout(suspect.name + " hat mich bestohlen! Ich weiß es genau!", suspect.id, suspect.name, -70.0F);
             sm.caughtStealing();
