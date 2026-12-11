@@ -56,6 +56,7 @@ public final class SocialWorld {
         List<SocialMind> out = new ArrayList<>();
         for (NpcEntity n : actor.level().getEntitiesOfClass(NpcEntity.class, actor.getBoundingBox().inflate(range))) {
             if (n == actor || n == victim) continue;
+            if (n.distanceToSqr(actor) > range * range) continue;
             SocialMind m = mind(n);
             if (m == null || n.isSleeping()) continue;
             if (!n.hasLineOfSight(actor)) continue;
@@ -68,7 +69,7 @@ public final class SocialWorld {
     public static List<SocialMind> listeners(Entity speaker, double range) {
         List<SocialMind> out = new ArrayList<>();
         for (NpcEntity n : speaker.level().getEntitiesOfClass(NpcEntity.class, speaker.getBoundingBox().inflate(range))) {
-            if (n == speaker) continue;
+            if (n == speaker || n.distanceToSqr(speaker) > range * range) continue;
             SocialMind m = mind(n);
             if (m != null) out.add(m);
         }

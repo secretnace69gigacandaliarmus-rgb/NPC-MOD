@@ -238,7 +238,8 @@ final class SocialSteps {
 
         private boolean watched() {
             return !SocialWorld.witnesses(npc, null, 16.0D).isEmpty()
-                    || !npc.level().getEntitiesOfClass(Player.class, npc.getBoundingBox().inflate(16.0D), p -> !p.isSpectator() && p.hasLineOfSight(npc)).isEmpty();
+                    || !npc.level().getEntitiesOfClass(Player.class, npc.getBoundingBox().inflate(16.0D),
+                    p -> !p.isSpectator() && p.distanceToSqr(npc) < 16 * 16 && p.hasLineOfSight(npc)).isEmpty();
         }
 
         private record Owner(@Nullable UUID id, String name) {}
