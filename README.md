@@ -67,8 +67,26 @@ Nebenbei: schreibt im Chat (Meilensteine, Sprüche, Reaktionen), isst bei wenig 
 
 **Mit NPCs chatten:** Schreib ihren Namen in den Chat, z. B. „Max, was machst du?“, „Max, wie geht's?“, „Max, folge mir“, „Max, warte“, „Max, komm her“.
 
+### Eigenes Denken: Freunde, Feinde, Bündnisse (Spieler-Modus)
+
+Jeder NPC im Spieler-Modus bekommt beim ersten Spawn einen **zufälligen Charakter** (Güte, Ehrlichkeit, Treue, Gier, Angriffslust, Geselligkeit, Mut). Niemand legt fest, wer gut oder böse ist – das entsteht aus dem Charakter und aus dem, was der NPC erlebt.
+
+- **Wahrnehmen und erinnern:** NPCs merken sich, wer sie angegriffen, beschenkt, beleidigt, bestohlen oder verraten hat – und was sie bei anderen beobachtet haben. Daraus entstehen **Sympathie und Vertrauen** zu jedem Spieler und NPC: Freunde, beste Freunde, Feinde, Erzfeinde. Ähnliche Charaktere mögen sich eher.
+- **Reden:** NPCs gehen selbst aufeinander (und auf Spieler) zu und unterhalten sich im Chat: Smalltalk, Gerüchte über andere, Bitten um Essen, Beleidigungen, Drohungen, Entschuldigungen. **Gerüchte** verbreiten sich – je nachdem, wie sehr man dem Erzähler vertraut.
+- **Bündnisse:** Wer sich mag und vertraut, gründet ein Bündnis (z. B. „Bund der Raben“) mit Anführer und Basis. Mitglieder verteidigen sich gegenseitig, bauen ihre Häuser beim Anführer (so entstehen kleine Dörfer), schenken sich Dinge und werben Neue an. Anführer erklären verfeindeten Bündnissen den **Krieg** und schließen später wieder **Frieden**.
+- **Verrat und Verbrechen:** Untreue, gierige NPCs stehlen heimlich aus der Bündniskiste, laufen zu einem anderen Bündnis über oder greifen einen geschwächten Verbündeten an. Ehrgeizige reißen die Führung an sich. Diebstahl wird bemerkt, Verdächtige werden beschuldigt, Schuldige verbannt. Böse Charaktere überfallen auch mal Schwächere.
+- **Spieler gehören dazu:** Schreib im Chat z. B. „Anna, wollen wir Freunde sein?“, „Anna, lass uns ein Bündnis gründen“, „Anna, was hältst du von Ben?“, „Anna, Ben ist ein Dieb!“, „Anna, greif Ben an“ (nur unter Verbündeten), „Anna, gib mir Brot“, „Anna, wer sind deine Feinde?“. Lob, Beleidigungen, Drohungen und Entschuldigungen wirken. **Schleichen + Rechtsklick** mit einem Gegenstand auf einen NPC = Geschenk.
+- **Übersicht:** `/npcwelt` zeigt alle Bündnisse, Kriege und NPCs, `/npcwelt <Name>` was ein NPC denkt. Im Editor zeigt der Reiter **Charakter** Eigenschaften, Freunde, Feinde, Bündnis und Gelerntes.
+
+### Lernen aus Erfahrung
+
+- **Nach jedem Tod** wertet der NPC aus, woran er gestorben ist (Sturz, Lava, Feuer, Ertrinken, Creeper, Monster, Kampf gegen jemanden, Hunger …), sagt es im Chat und zieht eine **Lehre, die sein Verhalten wirklich ändert**: weniger tief springen und keine Brücken über Abgründe, Abstand zu Lava und immer ein Wassereimer, tiefes Wasser meiden, früher vor Creepern fliehen, nachts im Haus bleiben, früher essen, sich bei wenig Leben aus Kämpfen zurückziehen, gegen Stärkere erst mit besserer Ausrüstung kämpfen.
+- **Belohnungssystem:** Erfolge (Werkzeuge, Haus, Nether, gewonnene Kämpfe, Geschenke, Bündnisse) geben Punkte, Misserfolge (Tod, beim Stehlen erwischt, verbannt, für eine Beleidigung verprügelt) ziehen ab. Belohnungen und Strafen werden den Entscheidungen der letzten Zeit zugeschrieben – was sich gelohnt hat, macht der NPC öfter, was sich nicht gelohnt hat, seltener (eine einfache Form von „Reinforcement Learning“).
+- **Charakter entwickelt sich:** Wer oft erwischt wird, wird ehrlicher; wer Kämpfe gewinnt, mutiger; wer verraten wird, vertraut langsamer.
+- Frag ihn im Chat: „Anna, warum bist du gestorben?“ oder „Anna, was hast du gelernt?“
+
 ## Automatische Tests
 
-Bei jedem Build startet GitHub einen echten Minecraft-Server und prüft 26 Abläufe, u. a.: Einstellungen und Größe, Skin-Eingaben (Name, Link, HTML-Code), Dialog mit Befehlen, Chat-Befehle, Türen öffnen, Pfad in Schleife, Holzfäller, Bauer, Bergmann (Treppe + Erze), Bergmann an einer Schlucht, Wache gegen Monster, Wiederauftauchen nach dem Tod und der Spieler-Modus Schritt für Schritt (Holz → Holzspitzhacke → Stein und Ofen → Eisen schmelzen → Hausbau mit eigener Platzsuche → Obsidian aus Lava → Netherportal bauen, anzünden und durchgehen). Nur wenn alle bestehen, wird ein Release erstellt.
+Bei jedem Build startet GitHub einen echten Minecraft-Server und prüft 33 Abläufe, u. a.: Einstellungen und Größe, Skin-Eingaben (Name, Link, HTML-Code), Dialog mit Befehlen, Chat-Befehle, Türen öffnen, Pfad in Schleife, Holzfäller, Bauer, Bergmann (Treppe + Erze), Bergmann an einer Schlucht, Wache gegen Monster, Wiederauftauchen nach dem Tod und der Spieler-Modus Schritt für Schritt (Holz → Holzspitzhacke → Stein und Ofen → Eisen schmelzen → Hausbau mit eigener Platzsuche → Obsidian aus Lava → Netherportal bauen, anzünden und durchgehen). Dazu kommen Tests fürs Sozialleben: Freundschaft und Bündnisgründung, Feindschaft nach Angriffen (mit Zeugen), Gerüchte, Diebstahl mit Verbannung, Chat mit Spielern, Lernen aus dem Tod und Rückzug bei wenig Leben. Nur wenn alle bestehen, wird ein Release erstellt.
 
 Beim manuellen Start des Workflows (Actions → Build → Run workflow) läuft zusätzlich ein echtes Minecraft mit Bildschirmfotos der NPCs, des Editors und des Dialogs (als Artefakt „bildschirmfotos“).

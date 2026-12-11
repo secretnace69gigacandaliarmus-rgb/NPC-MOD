@@ -24,6 +24,11 @@ public record OpenEditorPacket(int entityId, CompoundTag settings, CompoundTag i
         info.putBoolean("CanCopy", viewer.isCreative() || viewer.hasPermissions(2));
         Player owner = npc.getOwnerPlayer();
         info.putString("Owner", owner != null ? owner.getGameProfile().getName() : (npc.getOwnerId() != null ? "?" : "-"));
+        try {
+            info.put("Mind", npc.mind().summary());
+        } catch (RuntimeException e) {
+            de.nacedev.npcmod.NpcMod.LOGGER.warn("Charakter-Anzeige fehlgeschlagen", e);
+        }
         return new OpenEditorPacket(npc.getId(), npc.settings.save(), info);
     }
 

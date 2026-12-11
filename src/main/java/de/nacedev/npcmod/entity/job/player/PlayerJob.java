@@ -139,6 +139,80 @@ public class PlayerJob extends Job {
         return houseOrigin != null ? houseOrigin : home();
     }
 
+    /** Mittelpunkt des eigenen Lebens (Haus, sonst Heimat). */
+    public BlockPos basePos() {
+        return base();
+    }
+
+    /** Die eigene Kiste, falls es sie (noch) gibt. */
+    @Nullable
+    public BlockPos chestPos() {
+        return chestOk() ? baseChest : null;
+    }
+
+    private long lastBucketTry;
+
+    /** Nur fuer Tests: eigene Kiste festlegen. */
+    public void debugSetChest(BlockPos pos) {
+        baseChest = pos;
+    }
+
+    /** Nur fuer Tests: nur Sozialleben, kein Fortschritt (bleibt in der Naehe). */
+    public boolean debugSocialOnly;
+
+    /** Wo das Haus hin soll: beim eigenen Buendnis, sonst an der Heimat. */
+    private BlockPos settleCenter() {
+        de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
+        if (a != null && a.base != null && !npc.getUUID().equals(a.leader) && level().dimension() == Level.OVERWORLD
+                && a.base.distSqr(home()) < 300 * 300) {
+            return a.base;
+        }
+        return home();
+    }
+
+    /** Eigene Entscheidungen im Zusammenleben: reden, schenken, stehlen, das Buendnis besuchen. */
+    @Nullable
+    private Step socialStep() {
+        de.nacedev.npcmod.social.SocialMind m = npc.mind();
+        if (!m.socialAllowed() || npc.getHealth() < npc.getMaxHealth() * 0.4F) return null;
+        BlockPos steal = m.chooseTheft();
+        if (steal != null) {
+            m.socialCooldown();
+            return new SocialSteps.Steal(this, steal);
+        }
+        LivingEntity gift = m.chooseGiftReceiver();
+        if (gift != null) {
+            m.socialCooldown();
+            return new SocialSteps.Gift(this, gift);
+        }
+        LivingEntity partner = m.choosePartner();
+        if (partner != null) return new SocialSteps.Talk(this, partner);
+        de.nacedev.npcmod.social.AllianceData.Alliance a = m.alliance();
+        if (a != null && a.base != null && !npc.getUUID().equals(a.leader) && npc.blockPosition().distSqr(a.base) > 24 * 24
+                && a.base.distSqr(npc.blockPosition()) < 200 * 200 && npc.getRandom().nextInt(4) == 0) {
+            m.socialCooldown();
+            return new SocialSteps.Visit(this, a.base, a.name);
+        }
+        return null;
+    }
+
+    /** Zum Buendnis ziehen: dort ein neues Haus bauen. */
+    private void relocate(BlockPos allianceBase) {
+        int dx = npc.getRandom().nextInt(2) == 0 ? -12 : 12;
+        int dz = npc.getRandom().nextInt(2) == 0 ? -12 : 12;
+        BlockPos target = allianceBase.offset(dx, 0, dz);
+        target = new BlockPos(target.getX(), level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, target.getX(), target.getZ()), target.getZ());
+        npc.setHome(target, npc.getYRot());
+        houseBuilt = false;
+        houseOrigin = null;
+        houseIndex = 0;
+        noHouseSiteUntil = 0L;
+        mineEntrance = null;
+        mine.cursor = null;
+        mine.trail.clear();
+        npc.chat(pick(new String[]{"Ich ziehe zu meinem Bündnis! Neues Haus, neues Glück.", "Ich baue mir ein Haus bei meinen Verbündeten."}));
+    }
+
     boolean isNearBase(BlockPos p, int r) {
         return p.distSqr(base()) <= (double) r * r;
     }
@@ -183,7 +257,10 @@ public class PlayerJob extends Job {
     // ------------------------------------------------------------------ Hilfen fuer die Schritte
 
     void milestone(String id, String text) {
-        if (milestones.add(id)) npc.chat(text);
+        if (milestones.add(id)) {
+            npc.chat(text);
+            npc.mind().reward(0.5F, null);
+        }
     }
 
     void chatMaybe(String text) {
@@ -380,6 +457,10 @@ public class PlayerJob extends Job {
 
     @Override
     public void tick() {
+        // Gelernte Vorsicht beim Graben
+        de.nacedev.npcmod.social.Experience xp = npc.mind().xp;
+        mine.noBridges = xp.cautionFall >= 0.5F;
+        mine.lavaRadius = xp.cautionLava >= 0.4F ? 2 : 1;
         if (pausedAt != 0L) {
             long away = level().getGameTime() - pausedAt;
             pausedAt = 0L;
@@ -457,6 +538,7 @@ public class PlayerJob extends Job {
             }
         }
         if (step instanceof CraftStep cs && cs.crafted > 0) onCrafted();
+        if (step instanceof PlayerSteps.Deposit) npc.mind().recordOwnChest();
         if (step instanceof PlayerSteps.BuildPortal && portalBuilt) milestone("portal", "Das Netherportal steht! Gleich geht's los.");
     }
 
@@ -479,12 +561,26 @@ public class PlayerJob extends Job {
             netherPortal = null;
             npc.chat(pick(new String[]{"Zurück aus dem Nether! Das war heiß.", "Wieder in der Oberwelt. Der Nether ist verrückt!", "Puh, zurück. Schaut mal, was ich mitgebracht habe!"}));
         }
+        // Zu den Verbuendeten ziehen (wer treu und gesellig ist)
+        BlockPos moveTo = npc.mind().settleTarget(base());
+        if (moveTo != null) relocate(moveTo);
         // 0) Gesundheit
-        if (npc.getHealth() < npc.getMaxHealth() * 0.6F && hasFood()) return new PlayerSteps.Eat(this);
+        de.nacedev.npcmod.social.Experience xp = npc.mind().xp;
+        if (npc.getHealth() < npc.getMaxHealth() * xp.eatAt && hasFood()) return new PlayerSteps.Eat(this);
         // 1) Nachts schlafen
         if (level.isNight() && bedPos != null && level.getBlockState(bedPos).getBlock() instanceof BedBlock
                 && npc.blockPosition().distSqr(bedPos) < 64 * 64) {
             return new PlayerSteps.Sleep(this, bedPos);
+        }
+        // 1b) Gelernt: nachts nicht draussen herumlaufen
+        if (level.isNight() && xp.cautionNight >= 0.35F && houseBuilt && houseOrigin != null
+                && npc.blockPosition().distSqr(houseOrigin) < 96 * 96 && npc.getBlockY() >= houseOrigin.getY() - 3) {
+            return new SocialSteps.Shelter(this, houseOrigin.offset(HouseBuilder.SIZE / 2, 0, HouseBuilder.SIZE / 2));
+        }
+        // 1c) Gelernt: nach einem Tod in Lava immer einen Wassereimer dabeihaben
+        if (xp.cautionLava >= 0.4F && has(Items.BUCKET) && !has(Items.WATER_BUCKET) && now - lastBucketTry > 6000L) {
+            lastBucketTry = now;
+            return new PlayerSteps.FillBucket(this);
         }
         // 2) Nach dem Tod: Ausruestung aus der Kiste holen
         if (respawned && chestOk()) {
@@ -507,6 +603,10 @@ public class PlayerJob extends Job {
             dropJunk();
             if (Inv.freeSlots(npc.getInventory()) <= 3 && chestOk()) return new PlayerSteps.Deposit(this, baseChest, null);
         }
+        // 3b) Eigenes Sozialleben
+        Step social = socialStep();
+        if (social != null) return social;
+        if (debugSocialOnly) return new PlayerSteps.Stroll(this, base());
         // 4) Schnelles Craften ohne Werkbank
         quickCraft();
         if (!hasTable() && count(s -> s.is(ItemTags.PLANKS)) >= 4) return new CraftStep(this, Recipes.CRAFTING_TABLE, 1);
@@ -550,7 +650,8 @@ public class PlayerJob extends Job {
         // Haus bauen
         if (!houseBuilt && pick >= 1 && now >= noHouseSiteUntil) {
             if (houseOrigin == null) {
-                houseOrigin = HouseBuilder.findSite(level, home(), home());
+                BlockPos center = settleCenter();
+                houseOrigin = HouseBuilder.findSite(level, center, center.equals(home()) ? home() : center);
                 if (houseOrigin == null) {
                     noHouseSiteUntil = now + 12000;
                     chatMaybe("Hier ist kein guter Platz für ein Haus...");

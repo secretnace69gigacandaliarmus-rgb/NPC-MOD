@@ -41,13 +41,13 @@ public class NpcCombatGoal extends Goal {
     @Override
     public boolean canUse() {
         LivingEntity t = npc.getTarget();
-        return t != null && t.isAlive() && !npc.isTalking() && valid(t);
+        return t != null && t.isAlive() && !npc.isTalking() && !npc.isFleeing() && valid(t);
     }
 
     @Override
     public boolean canContinueToUse() {
         LivingEntity t = npc.getTarget();
-        return t != null && t.isAlive() && valid(t) && npc.distanceToSqr(t) < 48.0D * 48.0D && lostSight < 200;
+        return t != null && t.isAlive() && valid(t) && !npc.isFleeing() && npc.distanceToSqr(t) < 48.0D * 48.0D && lostSight < 200;
     }
 
     private static boolean valid(LivingEntity t) {

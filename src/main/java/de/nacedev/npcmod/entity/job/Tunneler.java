@@ -69,6 +69,10 @@ public final class Tunneler {
     private Predicate<BlockState> wanted = BlockRules::isOre;
     /** Lava mit dem Wassereimer zu Obsidian machen (Spieler-Modus, fuer das Netherportal). */
     public boolean convertLava;
+    /** Gelernt: keine Bruecken ueber Luecken bauen. */
+    public boolean noBridges;
+    /** Gelernt: so weit Abstand zu Lava halten (1 = nur direkt daneben). */
+    public int lavaRadius = 1;
     public int lavaConverted;
 
     public Tunneler(NpcEntity npc, Mover mover, BlockWorker worker) {
@@ -211,7 +215,7 @@ public final class Tunneler {
         if (!BlockRules.solidGround(level, floor)) {
             // Nur ueber flache Luecken bauen (ein Sturz waere harmlos), hoechstens ein paar Bloecke am Stueck,
             // sonst ausweichen: nie ueber Schluchten, Lava oder ins Leere
-            if (BlockRules.isLava(level.getBlockState(floor)) || bridges >= 4 || !shallowGap(level, floor) || !placeFiller(floor)) {
+            if (noBridges || BlockRules.isLava(level.getBlockState(floor)) || bridges >= 4 || !shallowGap(level, floor) || !placeFiller(floor)) {
                 planNext = null;
                 bridges = 0;
                 return turnOrBlock();
@@ -290,6 +294,7 @@ public final class Tunneler {
                 if (!BlockRules.natural(level, p, s) && !wanted.test(s)) return false;
             }
             if (hazardAround(level, p, space)) return false;
+            if (lavaRadius > 1 && lavaNear(level, p, lavaRadius)) return false;
         }
         if (BlockRules.isFluid(level.getBlockState(next.below()))) return false;
         plan.clear();
@@ -343,6 +348,13 @@ public final class Tunneler {
     }
 
     /** Liegt neben dem Block eine Fluessigkeit, die in den Stollen laufen wuerde? */
+    private static boolean lavaNear(ServerLevel level, BlockPos p, int r) {
+        for (BlockPos q : BlockPos.betweenClosed(p.offset(-r, -1, -r), p.offset(r, r, r))) {
+            if (BlockRules.isLava(level.getBlockState(q))) return true;
+        }
+        return false;
+    }
+
     private static boolean hazardAround(ServerLevel level, BlockPos p, Set<BlockPos> space) {
         for (Direction d : Direction.values()) {
             BlockPos n = p.relative(d);

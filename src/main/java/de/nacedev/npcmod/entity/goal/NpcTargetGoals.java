@@ -32,12 +32,22 @@ public final class NpcTargetGoals {
             @Override
             public boolean canUse() {
                 if (!npc.settings.defend && npc.settings.job != NpcJob.ATTACK) return false;
+                if (npc.isFleeing()) return false;
                 LivingEntity attacker = npc.getLastHurtByMob();
                 if (attacker != null && npc.getOwnerId() != null && attacker.getUUID().equals(npc.getOwnerId())
                         && npc.settings.job != NpcJob.ATTACK) {
                     return false;
                 }
                 return super.canUse();
+            }
+        });
+
+        npc.targetSelector.addGoal(2, new SocialTargetGoal(npc));
+        // Gelernt: wer schon einmal von einem Creeper erwischt wurde, haelt viel mehr Abstand
+        npc.goalSelector.addGoal(1, new AvoidEntityGoal<>(npc, Creeper.class, 12.0F, 1.0D, 1.3D) {
+            @Override
+            public boolean canUse() {
+                return npc.settings.job == NpcJob.PLAYER && npc.mind().xp.cautionCreeper >= 0.4F && super.canUse();
             }
         });
 

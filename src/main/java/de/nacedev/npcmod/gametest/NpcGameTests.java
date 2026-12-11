@@ -705,4 +705,187 @@ public final class NpcGameTests {
             there.discard();
         });
     }
+
+    // ------------------------------------------------------------------ Sozialleben und Lernen
+
+    private static NpcEntity social(GameTestHelper helper, BlockPos pos, String name, boolean fast, float... traits) {
+        NpcEntity n = npc(helper, pos, NpcJob.PLAYER, 0.0F);
+        n.settings.name = name;
+        n.settings.chat = false;
+        n.applySettings(false);
+        n.mind().debugTraits(traits);
+        n.mind().debugFast = fast;
+        if (n.npcBrain().job() instanceof PlayerJob pj) pj.debugSocialOnly = true;
+        return n;
+    }
+
+    private static String rel(NpcEntity a, NpcEntity b) {
+        de.nacedev.npcmod.social.Relation r = a.mind().get(b.getUUID());
+        if (r == null) return " " + a.settings.name + "->" + b.settings.name + ": unbekannt";
+        return String.format(java.util.Locale.ROOT, " %s->%s: Sympathie %.0f Vertrauen %.0f Gespräche %d", a.settings.name, b.settings.name, r.affinity, r.trust, r.talks);
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 4000, batch = "socialfriends")
+    public static void socialFriendsFoundAlliance(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity a = social(helper, new BlockPos(8, 3, 8), "Anna", true, 0.9F, 0.85F, 0.85F, 0.2F, 0.15F, 0.9F, 0.6F);
+        NpcEntity b = social(helper, new BlockPos(12, 3, 8), "Ben", true, 0.85F, 0.9F, 0.8F, 0.25F, 0.2F, 0.85F, 0.55F);
+        helper.succeedWhen(() -> {
+            noErrors(helper, a);
+            noErrors(helper, b);
+            de.nacedev.npcmod.social.AllianceData d = de.nacedev.npcmod.social.AllianceData.get(helper.getLevel().getServer());
+            de.nacedev.npcmod.social.AllianceData.Alliance x = d.of(a.getUUID());
+            helper.assertTrue(x != null && x == d.of(b.getUUID()), "Noch kein gemeinsames Bündnis |" + rel(a, b) + rel(b, a));
+            helper.assertTrue(a.mind().get(b.getUUID()).friend() && b.mind().get(a.getUUID()).friend(), "Noch keine Freunde |" + rel(a, b) + rel(b, a));
+            NpcMod.LOGGER.info("[NpcTest] Freunde gefunden und den {} gegründet |{}{}", x.name, rel(a, b), rel(b, a));
+            cleanup(a, b);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 400, batch = "socialhurt")
+    public static void socialAttackMakesEnemies(GameTestHelper helper) {
+        NpcEntity victim = social(helper, new BlockPos(5, 3, 5), "Vera", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.2F, 0.5F, 0.2F);
+        NpcEntity attacker = social(helper, new BlockPos(7, 3, 5), "Kurt", false, 0.2F, 0.3F, 0.3F, 0.6F, 0.8F, 0.4F, 0.8F);
+        NpcEntity witness = social(helper, new BlockPos(5, 3, 9), "Wilma", false, 0.8F, 0.7F, 0.6F, 0.3F, 0.2F, 0.6F, 0.5F);
+        for (NpcEntity n : java.util.List.of(victim, attacker, witness)) n.mind().debugNoSocial = true;
+        for (int t : new int[]{5, 60, 120, 180}) helper.runAfterDelay(t, () -> victim.hurt(victim.damageSources().mobAttack(attacker), 2.0F));
+        helper.runAfterDelay(200, () -> {
+            de.nacedev.npcmod.social.Relation r = victim.mind().get(attacker.getUUID());
+            helper.assertTrue(r != null && r.enemy(), "Opfer hält den Angreifer nicht für einen Feind |" + rel(victim, attacker));
+            de.nacedev.npcmod.social.Relation w = witness.mind().get(attacker.getUUID());
+            helper.assertTrue(w != null && w.affinity <= -5.0F, "Zeuge hat nichts gegen den Angreifer |" + rel(witness, attacker));
+            NpcMod.LOGGER.info("[NpcTest] Angriff macht Feinde, Zeugen urteilen mit |{}{}", rel(victim, attacker), rel(witness, attacker));
+            cleanup(victim, attacker, witness);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 3000, batch = "socialgossip")
+    public static void socialGossipSpreads(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity greta = social(helper, new BlockPos(8, 3, 8), "Greta", true, 0.6F, 0.8F, 0.2F, 0.3F, 0.4F, 0.5F, 0.5F);
+        NpcEntity carl = social(helper, new BlockPos(11, 3, 8), "Carl", true, 0.6F, 0.7F, 0.6F, 0.3F, 0.3F, 0.5F, 0.5F);
+        carl.mind().debugNoSocial = true;
+        UUID x = UUID.randomUUID();
+        de.nacedev.npcmod.social.Relation rx = greta.mind().relation(x, "Xaver", true);
+        rx.affinity = -80.0F;
+        rx.trust = -80.0F;
+        de.nacedev.npcmod.social.Relation gc = greta.mind().relation(carl);
+        gc.affinity = 20.0F;
+        gc.trust = 30.0F;
+        de.nacedev.npcmod.social.Relation cg = carl.mind().relation(greta);
+        cg.affinity = 20.0F;
+        cg.trust = 40.0F;
+        helper.succeedWhen(() -> {
+            noErrors(helper, greta);
+            de.nacedev.npcmod.social.Relation cx = carl.mind().get(x);
+            helper.assertTrue(cx != null && cx.affinity <= -8.0F, "Gerücht über Xaver ist nicht angekommen |" + rel(greta, carl)
+                    + (cx == null ? " Carl kennt Xaver nicht" : " Carl->Xaver " + cx.affinity));
+            NpcMod.LOGGER.info("[NpcTest] Gerücht weitergegeben: Carl hält jetzt {} von Xaver", Math.round(cx.affinity));
+            cleanup(greta, carl);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 3000, batch = "socialtheft")
+    public static void socialThiefIsCaughtAndExpelled(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        BlockPos chestRel = new BlockPos(17, 3, 17);
+        helper.setBlock(chestRel, Blocks.CHEST);
+        BlockPos chest = helper.absolutePos(chestRel);
+        if (helper.getLevel().getBlockEntity(chest) instanceof net.minecraft.world.level.block.entity.ChestBlockEntity c) c.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        NpcEntity leader = social(helper, new BlockPos(2, 3, 2), "Lars", true, 0.6F, 0.8F, 0.8F, 0.3F, 0.4F, 0.5F, 0.6F);
+        leader.setNoAi(true);
+        leader.mind().debugNoSocial = true;
+        if (leader.npcBrain().job() instanceof PlayerJob pj) pj.debugSetChest(chest);
+        NpcEntity thief = social(helper, new BlockPos(14, 3, 14), "Mats", true, 0.1F, 0.0F, 0.0F, 1.0F, 0.1F, 0.5F, 0.5F);
+        de.nacedev.npcmod.social.AllianceData d = de.nacedev.npcmod.social.AllianceData.get(helper.getLevel().getServer());
+        de.nacedev.npcmod.social.AllianceData.Alliance al = d.create(leader.getUUID(), "Lars", false, leader.getRandom(), helper.getLevel().getGameTime());
+        d.add(al, thief.getUUID(), "Mats", false);
+        leader.mind().relation(thief);
+        thief.mind().relation(leader);
+        helper.succeedWhen(() -> {
+            noErrors(helper, thief);
+            int diamonds = Inv.count(thief.getInventory(), s -> s.is(Items.DIAMOND));
+            helper.assertTrue(diamonds > 0, "Hat (noch) nicht gestohlen | Verratsdrang " + thief.mind().debugUrge() + " Status " + thief.getStatus());
+            helper.assertTrue(d.of(thief.getUUID()) == null, "Dieb ist noch im Bündnis |" + rel(leader, thief));
+            helper.assertTrue(leader.mind().get(thief.getUUID()).affinity <= -30.0F, "Anführer ist nicht sauer |" + rel(leader, thief));
+            helper.assertTrue(thief.mind().xp.value(de.nacedev.npcmod.social.Experience.Action.STEAL) < 0.0F, "Dieb hat nichts daraus gelernt");
+            NpcMod.LOGGER.info("[NpcTest] Dieb erwischt und verbannt |{} Lektion: {}", rel(leader, thief), thief.mind().xp.lessons());
+            cleanup(leader, thief);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 200, batch = "socialchat")
+    public static void socialChatWithPlayer(GameTestHelper helper) {
+        NpcEntity ben = social(helper, new BlockPos(5, 3, 5), "Benno", false, 0.7F, 0.7F, 0.7F, 0.3F, 0.3F, 0.7F, 0.5F);
+        net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Spieler1"));
+        BlockPos p = helper.absolutePos(new BlockPos(7, 3, 5));
+        player.setPos(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
+        helper.runAfterDelay(2, () -> {
+            de.nacedev.npcmod.social.Relation r = ben.mind().relation(player);
+            float a0 = r.affinity;
+            String s1 = de.nacedev.npcmod.social.SocialChat.answer(ben, player, "Benno, du bist echt toll!", true);
+            helper.assertTrue(s1 != null && r.affinity > a0, "Lob wirkt nicht: " + s1);
+            float a1 = r.affinity;
+            String s2 = de.nacedev.npcmod.social.SocialChat.answer(ben, player, "Benno, du Idiot", true);
+            helper.assertTrue(s2 != null && r.affinity < a1, "Beleidigung wirkt nicht: " + s2);
+            de.nacedev.npcmod.social.AllianceData d = de.nacedev.npcmod.social.AllianceData.get(helper.getLevel().getServer());
+            String s3 = de.nacedev.npcmod.social.SocialChat.answer(ben, player, "Benno, lass uns ein Bündnis gründen", true);
+            helper.assertTrue(s3 != null && d.of(player.getUUID()) == null, "Bündnis ohne Vertrauen: " + s3);
+            r.affinity = 60.0F;
+            r.trust = 30.0F;
+            String s4 = de.nacedev.npcmod.social.SocialChat.answer(ben, player, "Benno, willst du mit mir ein Bündnis?", true);
+            helper.assertTrue(d.of(player.getUUID()) != null && d.of(player.getUUID()) == d.of(ben.getUUID()), "Kein Bündnis trotz Vertrauen: " + s4);
+            String s5 = de.nacedev.npcmod.social.SocialChat.answer(ben, player, "Benno, was hast du gelernt?", true);
+            helper.assertTrue(s5 != null && s5.contains("Erfahrungsstufe"), "Keine Auskunft über das Gelernte: " + s5);
+            UUID x = UUID.randomUUID();
+            ben.mind().relation(x, "Xaver", true);
+            de.nacedev.npcmod.social.SocialChat.overhear(ben, player, "Xaver ist ein Dieb!");
+            helper.assertTrue(ben.mind().get(x).affinity < 0.0F, "Gerücht vom Spieler kommt nicht an");
+            NpcMod.LOGGER.info("[NpcTest] Chat mit Spieler: \"{}\" / \"{}\" / \"{}\" / \"{}\"", s1, s2, s4, s5);
+            de.nacedev.npcmod.social.AllianceData.Alliance al = d.of(ben.getUUID());
+            if (al != null) d.remove(al, player.getUUID());
+            cleanup(ben);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 200, batch = "sociallearn")
+    public static void learnsFromDeath(GameTestHelper helper) {
+        NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Lena", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        n.mind().debugNoSocial = true;
+        double before = n.mind().xp.allowedDrop();
+        helper.runAfterDelay(2, () -> n.hurt(n.damageSources().fall(), 1000.0F));
+        helper.runAfterDelay(20, () -> n.hurt(n.damageSources().lava(), 1000.0F));
+        helper.runAfterDelay(40, () -> {
+            de.nacedev.npcmod.social.Experience xp = n.mind().xp;
+            helper.assertTrue(n.isAlive(), "Nicht wieder aufgetaucht");
+            helper.assertTrue(xp.deaths(de.nacedev.npcmod.social.Experience.Cause.FALL) == 1 && xp.deaths(de.nacedev.npcmod.social.Experience.Cause.LAVA) == 1,
+                    "Todesursachen nicht erkannt: " + xp.lastDeath);
+            helper.assertTrue(xp.allowedDrop() < before, "Springt immer noch genauso tief");
+            helper.assertTrue(xp.cautionLava >= 0.4F, "Keine Vorsicht bei Lava gelernt");
+            helper.assertTrue(xp.lessons().size() >= 2 && xp.balance < 0.0F, "Keine Lektionen: " + xp.lessons());
+            NpcMod.LOGGER.info("[NpcTest] Aus dem Tod gelernt: {}", xp.lessons());
+            cleanup(n);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 200, batch = "socialflee")
+    public static void retreatsWhenBadlyHurt(GameTestHelper helper) {
+        NpcEntity n = social(helper, new BlockPos(10, 3, 10), "Fritz", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        n.mind().debugNoSocial = true;
+        Husk husk = helper.spawn(EntityType.HUSK, new BlockPos(13, 3, 10));
+        husk.setNoAi(true);
+        helper.runAfterDelay(2, () -> {
+            n.setHealth(4.0F);
+            n.setTarget(husk);
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(n.isFleeing(), "Zieht sich nicht zurück");
+            NpcMod.LOGGER.info("[NpcTest] Rückzug bei wenig Leben");
+            cleanup(n, husk);
+        });
+    }
 }

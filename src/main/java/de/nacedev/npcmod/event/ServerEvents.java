@@ -36,6 +36,7 @@ public final class ServerEvents {
             for (NpcEntity npc : npcs) {
                 if (!npc.isAlive()) continue;
                 try {
+                    if (npc.settings.job == NpcJob.PLAYER) de.nacedev.npcmod.social.SocialChat.overhear(npc, player, text);
                     npc.npcBrain().onChat(player, text);
                 } catch (RuntimeException e) {
                     NpcMod.LOGGER.warn("NPC-Chat-Fehler", e);

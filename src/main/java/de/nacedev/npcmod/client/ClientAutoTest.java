@@ -91,6 +91,8 @@ public final class ClientAutoTest {
             case 600 -> shot("4_editor_aufgabe");
             case 610 -> tab(mc, 3);
             case 640 -> shot("5_editor_dialog");
+            case 643 -> tab(mc, 4);
+            case 647 -> shot("5b_editor_charakter");
             case 650 -> {
                 mc.setScreen(null);
                 server.execute(() -> {

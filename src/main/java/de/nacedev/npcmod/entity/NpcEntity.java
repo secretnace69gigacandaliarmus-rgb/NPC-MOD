@@ -103,6 +103,8 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     @Nullable
     private UUID talkingTo;
     private int talkTicks;
+    /** Eigenes Denken ueber andere (Charakter, Beziehungen, Buendnisse). */
+    private final de.nacedev.npcmod.social.SocialMind mind = new de.nacedev.npcmod.social.SocialMind(this);
     private final Map<UUID, Long> greeted = new HashMap<>();
     private boolean working;
     private int workingTicks;
@@ -249,7 +251,11 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     }
 
     public boolean isTalking() {
-        return talkingTo != null;
+        return talkingTo != null || mind != null && mind.inConversation();
+    }
+
+    public de.nacedev.npcmod.social.SocialMind mind() {
+        return mind;
     }
 
     // ------------------------------------------------------------------ Einstellungen
@@ -333,6 +339,12 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             }
         }
 
+        if (settings.job == NpcJob.PLAYER) {
+            mind.tick();
+            considerRetreat();
+        } else {
+            fleeTicks = 0;
+        }
         if (this.tickCount % 4 == 0) pickUpNearbyItems();
         if (this.tickCount % 20 == 0) greetPlayers();
         if (this.tickCount % 80 == 0 && this.getHealth() < this.getMaxHealth() && this.hurtTime == 0
@@ -441,6 +453,16 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         if (server != null) server.getPlayerList().broadcastSystemMessage(chatLine(text), false);
     }
 
+    /** Wie {@link #chat}, aber nur fuer Spieler in der Naehe (Gespraeche zwischen NPCs). */
+    public void chatNear(String text, double range) {
+        say(text);
+        if (!settings.chat) return;
+        Component line = chatLine(text);
+        for (Player p : this.level().players()) {
+            if (p.distanceToSqr(this) <= range * range) p.sendSystemMessage(line);
+        }
+    }
+
     public String fill(String text, Player player) {
         return text.replace("{player}", player.getGameProfile().getName()).replace("{npc}", settings.name);
     }
@@ -533,6 +555,22 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             return InteractionResult.sidedSuccess(this.level().isClientSide);
         }
         if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        // Schleichen + Gegenstand in der Hand: dem NPC etwas schenken (Spieler-Modus)
+        if (player.isShiftKeyDown() && !stack.isEmpty() && settings.job == NpcJob.PLAYER) {
+            if (!this.level().isClientSide && player instanceof ServerPlayer sp) {
+                ItemStack gift = sp.isCreative() ? stack.copy() : stack.split(stack.getCount());
+                int value = de.nacedev.npcmod.social.SocialWorld.value(gift);
+                ItemStack rest = de.nacedev.npcmod.util.Inv.give(this, gift);
+                if (!rest.isEmpty()) this.spawnAtLocation(rest);
+                mind.onGift(sp, value);
+                for (de.nacedev.npcmod.social.SocialMind w : de.nacedev.npcmod.social.SocialWorld.witnesses(sp, this, 16.0D)) w.witnessGift(sp, this);
+                this.getLookControl().setLookAt(sp, 30.0F, 30.0F);
+                String thanks = value >= 10 ? "Wow, danke " + sp.getGameProfile().getName() + "! Das vergesse ich dir nicht."
+                        : value > 0 ? "Danke, " + sp.getGameProfile().getName() + "!" : "Äh... danke?";
+                chatNear(thanks, 32.0D);
+            }
+            return InteractionResult.sidedSuccess(this.level().isClientSide);
+        }
         if (!this.level().isClientSide && player instanceof ServerPlayer sp) {
             if (this.getTarget() == sp) return InteractionResult.PASS;
             if (!settings.dialog.isEmpty()) {
@@ -576,7 +614,10 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
 
     @Override
     public boolean canAttack(LivingEntity target) {
-        if (target instanceof NpcEntity) return settings.job == NpcJob.ATTACK || this.getLastHurtByMob() == target;
+        if (target instanceof NpcEntity) {
+            return settings.job == NpcJob.ATTACK || this.getLastHurtByMob() == target
+                    || settings.job == NpcJob.PLAYER && mind.isHostileTo(target);
+        }
         return super.canAttack(target);
     }
 
@@ -587,6 +628,9 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             MinecraftServer server = this.level().getServer();
             if (server != null && settings.chat) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);
             if (npcBrain().job() instanceof PlayerJob pj) pj.onDeath(this.blockPosition(), source);
+            de.nacedev.npcmod.event.SocialEvents.onDeath(this, source);
+            mind.analyzeDeath(source);
+            fleeTicks = 0;
             this.dropAllDeathLoot(source);
             this.setHealth(this.getMaxHealth());
             this.clearFire();
@@ -626,6 +670,34 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         super.move(type, delta);
     }
 
+    private int fleeTicks;
+
+    /** Gerade auf dem Rueckzug (zu schwer verletzt zum Kaempfen)? */
+    public boolean isFleeing() {
+        return fleeTicks > 0;
+    }
+
+    /** Gelernt: bei zu wenig Leben aus dem Kampf fliehen, statt zu sterben. */
+    private void considerRetreat() {
+        if (fleeTicks > 0) {
+            if (--fleeTicks == 0) this.getNavigation().stop();
+            return;
+        }
+        LivingEntity t = this.getTarget();
+        if (t == null || this.getHealth() >= this.getMaxHealth() * mind.xp.fleeHealth) return;
+        Vec3 away = net.minecraft.world.entity.ai.util.DefaultRandomPos.getPosAway(this, 16, 7, t.position());
+        if (away == null) return;
+        this.setTarget(null);
+        this.getNavigation().moveTo(away.x, away.y, away.z, 1.25D);
+        this.setSprinting(true);
+        fleeTicks = 100;
+        chatNear(pickLine(new String[]{"Rückzug! Ich bin zu schwer verletzt.", "Ich muss hier weg!", "Das wird mir zu gefährlich!"}), 32.0D);
+    }
+
+    private String pickLine(String[] arr) {
+        return arr[this.getRandom().nextInt(arr.length)];
+    }
+
     private Vec3 backOffFromDeepDrop(Vec3 d) {
         if (this.fallDistance > 3.0F || this.isInWater() || this.isInLava() || this.isPassenger() || this.isFallFlying()
                 || this.isNoGravity() || this.noPhysics || this.hurtTime > 0 || this.isSleeping() || this.onClimbable()) {
@@ -641,8 +713,10 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     /** Liegt unter den Fuessen an dieser Stelle hoechstens 3,5 Bloecke tiefer fester Boden (oder Wasser)? */
     private boolean hasGroundBelow(double dx, double dz) {
         AABB b = this.getBoundingBox();
-        AABB probe = new AABB(b.minX + dx, b.minY - 3.5D, b.minZ + dz, b.maxX + dx, b.minY - 1.0E-4D, b.maxZ + dz);
+        double depth = settings.job == NpcJob.PLAYER ? mind.xp.allowedDrop() : 3.5D;
+        AABB probe = new AABB(b.minX + dx, b.minY - depth, b.minZ + dz, b.maxX + dx, b.minY - 1.0E-4D, b.maxZ + dz);
         if (!this.level().noCollision(this, probe)) return true;
+        if (settings.job == NpcJob.PLAYER && mind.xp.cautionWater >= 0.4F) return false;
         return this.level().containsAnyLiquid(probe) && !this.level().getBlockStates(probe).anyMatch(s -> s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA));
     }
 
@@ -708,6 +782,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         CompoundTag brainTag = new CompoundTag();
         npcBrain().save(brainTag);
         tag.put("NpcBrain", brainTag);
+        tag.put("NpcMind", mind.save());
     }
 
     @Override
@@ -719,7 +794,19 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         home = tag.contains("NpcHome") ? BlockPos.of(tag.getLong("NpcHome")) : null;
         homeYaw = tag.getFloat("NpcHomeYaw");
         npcBrain().load(tag.getCompound("NpcBrain"));
+        if (tag.contains("NpcMind", Tag.TAG_COMPOUND)) mind.load(tag.getCompound("NpcMind"));
         if (this.level() instanceof ServerLevel) applySettings(false);
+    }
+
+    @Override
+    public void remove(RemovalReason reason) {
+        // Endgueltig weg (getoetet oder entfernt): aus seinem Buendnis austragen
+        if (!this.level().isClientSide && reason.shouldDestroy() && this.level().getServer() != null) {
+            de.nacedev.npcmod.social.AllianceData data = de.nacedev.npcmod.social.AllianceData.get(this.level().getServer());
+            de.nacedev.npcmod.social.AllianceData.Alliance a = data.of(this.getUUID());
+            if (a != null) data.remove(a, this.getUUID());
+        }
+        super.remove(reason);
     }
 
     /** Kopie dieses NPCs (fuer "Kopieren" im Editor). */
@@ -732,6 +819,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         this.addAdditionalSaveData(tag);
         tag.remove("NpcInventory");
         tag.remove("NpcBrain");
+        tag.remove("NpcMind");
         tag.remove("ArmorItems");
         tag.remove("HandItems");
         copy.readAdditionalSaveData(tag);

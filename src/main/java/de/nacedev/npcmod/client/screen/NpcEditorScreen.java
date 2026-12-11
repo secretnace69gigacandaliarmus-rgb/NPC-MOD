@@ -37,7 +37,7 @@ import java.util.Locale;
 public class NpcEditorScreen extends Screen {
     private static final int W = 330;
     private static final int H = 250;
-    private static final String[] TABS = {"Allgemein", "Skin", "Aufgabe", "Dialog"};
+    private static final String[] TABS = {"Allgemein", "Skin", "Aufgabe", "Dialog", "Charakter"};
     private static int lastTab = 0;
 
     private final NpcEntity npc;
@@ -75,14 +75,16 @@ public class NpcEditorScreen extends Screen {
         for (int i = 0; i < TABS.length; i++) {
             final int t = i;
             Button b = this.addRenderableWidget(Button.builder(Component.literal(TABS[i]), btn -> switchTab(t))
-                    .bounds(left + 8 + i * 79, top + 18, 76, 18).build());
+                    .bounds(left + 8 + i * 63, top + 18, 60, 18).build());
             b.active = i != tab;
         }
         switch (tab) {
             case 0 -> initGeneral();
             case 1 -> initSkin();
             case 2 -> initJob();
-            default -> initDialog();
+            case 3 -> initDialog();
+            default -> {
+            }
         }
         int y = top + H - 24;
         this.addRenderableWidget(Button.builder(Component.literal("Speichern").withStyle(ChatFormatting.GREEN), b -> save(true))
@@ -443,7 +445,8 @@ public class NpcEditorScreen extends Screen {
             case 0 -> renderGeneral(g, x, mouseX, mouseY);
             case 1 -> renderSkin(g, x, mouseX, mouseY);
             case 2 -> renderJob(g, x);
-            default -> renderDialog(g, x);
+            case 3 -> renderDialog(g, x);
+            default -> renderMind(g, x);
         }
         super.render(g, mouseX, mouseY, partialTick);
     }
@@ -506,6 +509,71 @@ public class NpcEditorScreen extends Screen {
         g.drawString(this.font, this.font.plainSubstrByWidth("Heimat: " + home.toShortString() + (status.isBlank() ? "" : " · Status: " + status), 312), x, top + 198, 0x8080FF);
         String progress = info.getString("Progress");
         if (!progress.isBlank()) g.drawString(this.font, this.font.plainSubstrByWidth(progress, 312), x, top + 209, 0x8080FF);
+    }
+
+    private static final int[] TRAIT_COLORS = {0xFF55DD55, 0xFF55AADD, 0xFF5599FF, 0xFFDDAA33, 0xFFDD5555, 0xFFDD88DD, 0xFFFFAA55};
+
+    /** Charakter, Beziehungen, Buendnis und was der NPC gelernt hat (nur Anzeige - er entscheidet selbst). */
+    private void renderMind(GuiGraphics g, int x) {
+        CompoundTag m = info.getCompound("Mind");
+        if (m.isEmpty()) {
+            g.drawString(this.font, "Keine Daten.", x, top + 46, 0xA0A0A0);
+            return;
+        }
+        boolean active = edit.job == NpcJob.PLAYER;
+        g.drawString(this.font, this.font.plainSubstrByWidth(m.getString("Character") + " · Gesinnung: " + m.getString("Alignment"), 312), x, top + 44, 0xFFFFFF);
+        float[] v = de.nacedev.npcmod.social.Personality.load(m.getCompound("Traits"), net.minecraft.util.RandomSource.create()).values();
+        for (int i = 0; i < v.length; i++) {
+            int y = top + 58 + i * 11;
+            g.drawString(this.font, de.nacedev.npcmod.social.Personality.NAMES[i], x, y, 0xA0A0A0);
+            g.fill(x + 70, y + 1, x + 140, y + 8, 0xFF303040);
+            g.fill(x + 70, y + 1, x + 70 + Math.round(70 * v[i]), y + 8, TRAIT_COLORS[i]);
+        }
+        int x2 = x + 160;
+        int w2 = 152;
+        g.drawString(this.font, "Erfahrungsstufe " + m.getInt("Level") + " · " + m.getInt("Known") + " bekannt", x2, top + 58, 0xFFFFFF);
+        g.drawString(this.font, this.font.plainSubstrByWidth("Tode: " + m.getInt("Deaths") + " · Kämpfe: " + m.getInt("Won") + " gew., " + m.getInt("Lost") + " verl.", w2), x2, top + 68, 0xC0C0C0);
+        if (m.contains("Alliance")) {
+            g.drawString(this.font, this.font.plainSubstrByWidth("Bündnis: " + m.getString("Alliance"), w2), x2, top + 80, 0xFFD27F);
+            g.drawString(this.font, this.font.plainSubstrByWidth(m.getBoolean("Leader") ? "Rolle: Anführer" : "Anführer: " + m.getString("LeaderName"), w2), x2, top + 90, 0xC0C0C0);
+            g.drawString(this.font, this.font.plainSubstrByWidth("Mitglieder: " + m.getString("Members"), w2), x2, top + 100, 0xC0C0C0);
+            String wars = m.getString("Wars");
+            if (!wars.isBlank()) g.drawString(this.font, this.font.plainSubstrByWidth("Krieg mit: " + wars, w2), x2, top + 110, 0xFF7777);
+        } else {
+            g.drawString(this.font, "Kein Bündnis", x2, top + 80, 0x909090);
+        }
+        if (m.contains("LastDeath")) {
+            g.drawString(this.font, "Zuletzt gestorben:", x2, top + 122, 0xA0A0A0);
+            g.drawString(this.font, this.font.plainSubstrByWidth(m.getString("LastDeath"), w2), x2, top + 132, 0xC0C0C0);
+        }
+        g.drawString(this.font, "Freunde", x, top + 144, 0xFFFFFF);
+        g.drawString(this.font, "Feinde", x2, top + 144, 0xFFFFFF);
+        net.minecraft.nbt.ListTag fr = m.getList("Friends", net.minecraft.nbt.Tag.TAG_STRING);
+        net.minecraft.nbt.ListTag en = m.getList("Enemies", net.minecraft.nbt.Tag.TAG_STRING);
+        for (int i = 0; i < 3; i++) {
+            if (i < fr.size()) g.drawString(this.font, this.font.plainSubstrByWidth(fr.getString(i), 150), x, top + 154 + i * 10, 0x77DD77);
+            if (i < en.size()) g.drawString(this.font, this.font.plainSubstrByWidth(en.getString(i), w2), x2, top + 154 + i * 10, 0xFF7777);
+        }
+        if (fr.isEmpty()) g.drawString(this.font, "-", x, top + 154, 0x707070);
+        if (en.isEmpty()) g.drawString(this.font, "-", x2, top + 154, 0x707070);
+        net.minecraft.nbt.ListTag le = m.getList("Lessons", net.minecraft.nbt.Tag.TAG_STRING);
+        int y = top + 186;
+        if (!le.isEmpty()) {
+            g.drawString(this.font, this.font.plainSubstrByWidth("Gelernt: " + le.getString(0), 312), x, y, 0xFFDD77);
+            y += 10;
+            if (le.size() > 1) {
+                g.drawString(this.font, this.font.plainSubstrByWidth("Gelernt: " + le.getString(1), 312), x, y, 0xFFDD77);
+                y += 10;
+            }
+        }
+        String worth = m.getString("Worth");
+        if (!worth.isBlank()) {
+            g.drawString(this.font, this.font.plainSubstrByWidth(worth, 312), x, y, 0xC0C0FF);
+            y += 10;
+        }
+        net.minecraft.nbt.ListTag th = m.getList("Thoughts", net.minecraft.nbt.Tag.TAG_STRING);
+        if (y <= top + 206 && !th.isEmpty()) g.drawString(this.font, this.font.plainSubstrByWidth("Gedanke: " + th.getString(0), 312), x, y, 0x9090B0);
+        if (!active) g.drawString(this.font, "Eigenes Denken und Sozialleben gibt es im Spieler-Modus.", x, top + 214, 0x707070);
     }
 
     private void renderDialog(GuiGraphics g, int x) {

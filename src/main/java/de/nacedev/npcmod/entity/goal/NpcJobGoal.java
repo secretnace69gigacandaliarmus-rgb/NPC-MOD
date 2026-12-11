@@ -21,7 +21,7 @@ public class NpcJobGoal extends Goal {
     }
 
     private boolean allowed() {
-        return npc.isAlive() && npc.getTarget() == null && !npc.isTalking() && !npc.isPassenger() && !npc.isLeashed();
+        return npc.isAlive() && npc.getTarget() == null && !npc.isTalking() && !npc.isPassenger() && !npc.isLeashed() && !npc.isFleeing();
     }
 
     @Override
@@ -62,6 +62,7 @@ public class NpcJobGoal extends Goal {
         if (npc.isTalking()) return "redet";
         if (npc.isPassenger()) return "faehrt mit";
         if (npc.isLeashed()) return "Leine";
+        if (npc.isFleeing()) return "Rückzug";
         if (npc.isInWater()) return "Wasser";
         if (npc.isInLava()) return "Lava";
         if (!npc.level().getEntitiesOfClass(Creeper.class, npc.getBoundingBox().inflate(8.0D)).isEmpty()) return "Creeper";

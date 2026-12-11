@@ -54,7 +54,17 @@ public final class NpcChat {
 
     /** Antwort auf eine Chat-Nachricht (nur wenn angesprochen). */
     public static void reply(NpcEntity npc, ServerPlayer player, String message) {
-        if (!addressed(npc, player, message)) return;
+        boolean isAddressed = addressed(npc, player, message);
+        if (npc.settings.job == NpcJob.PLAYER) {
+            String social = de.nacedev.npcmod.social.SocialChat.answer(npc, player, message, isAddressed);
+            if (social != null) {
+                npc.getLookControl().setLookAt(player, 30.0F, 30.0F);
+                npc.chat(npc.fill(social, player));
+                return;
+            }
+            if (isAddressed) npc.mind().noteChat(player);
+        }
+        if (!isAddressed) return;
         String m = message.toLowerCase(Locale.ROOT);
         RandomSource r = npc.getRandom();
         boolean boss = npc.canEdit(player);
