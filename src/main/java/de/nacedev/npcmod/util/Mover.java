@@ -29,6 +29,7 @@ public final class Mover {
     private Vec3 checkPos = Vec3.ZERO;
     private int stuckChecks;
     private int nullPaths;
+    private int sinceRepath;
 
     public Mover(NpcEntity npc) {
         this.npc = npc;
@@ -56,7 +57,7 @@ public final class Mover {
         double dx = npc.getX() - (pos.getX() + 0.5D);
         double dz = npc.getZ() - (pos.getZ() + 0.5D);
         double dy = npc.getY() - pos.getY();
-        if (dx * dx + dz * dz < 0.45D && Math.abs(dy) < 1.1D) {
+        if (dx * dx + dz * dz < 0.2D && dy > -0.6D && dy < 0.7D) {
             stop();
             return ARRIVED;
         }
@@ -79,6 +80,7 @@ public final class Mover {
         if (!pos.equals(target)) {
             target = pos.immutable();
             repath = 0;
+            sinceRepath = 10;
             stuckChecks = 0;
             checkTimer = 0;
             nullPaths = 0;
@@ -87,11 +89,13 @@ public final class Mover {
         PathNavigation nav = npc.getNavigation();
         double speed = fast ? SPRINT : walkSpeed;
         if (npc.isSprinting() != fast) npc.setSprinting(fast);
-        if (--repath <= 0 || nav.isDone()) {
+        sinceRepath++;
+        if (--repath <= 0 || (nav.isDone() && sinceRepath >= 10)) {
             repath = 40;
+            sinceRepath = 0;
             Path path = nav.createPath(pos, accuracy);
             if (path == null) {
-                nullPaths++;
+                if (npc.onGround() || npc.isInWater()) nullPaths++;
             } else {
                 nullPaths = 0;
                 nav.moveTo(path, speed);
@@ -108,7 +112,7 @@ public final class Mover {
             else stuckChecks = 0;
             checkPos = npc.position();
         }
-        if (stuckChecks >= 4 || nullPaths >= 8) {
+        if (stuckChecks >= 4 || nullPaths >= 6) {
             stop();
             return FAILED;
         }

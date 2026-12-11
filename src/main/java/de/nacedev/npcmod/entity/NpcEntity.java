@@ -613,6 +613,12 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         }
     }
 
+    /** NPCs zertrampeln keine Felder (sonst macht der Bauer seine eigene Ernte kaputt). */
+    @Override
+    public boolean canTrample(net.minecraft.world.level.block.state.BlockState state, BlockPos pos, float fallDistance) {
+        return false;
+    }
+
     @Override
     public boolean removeWhenFarAway(double distance) {
         return false;

@@ -134,7 +134,8 @@ public final class NpcSettings {
             return (r * 17) << 16 | (g * 17) << 8 | (b * 17);
         }
         if (v.matches("[0-9a-fA-F]{6}")) return Integer.parseInt(v, 16);
-        TextColor named = TextColor.parseColor(s.trim().toLowerCase(java.util.Locale.ROOT));
+        if (s.trim().startsWith("#") || !v.matches("[a-zA-Z_]+")) return 0xFFFFFF;
+        TextColor named = TextColor.parseColor(v.toLowerCase(java.util.Locale.ROOT));
         return named != null ? named.getValue() : 0xFFFFFF;
     }
 
@@ -143,6 +144,7 @@ public final class NpcSettings {
         String v = s.trim();
         if (v.startsWith("#")) v = v.substring(1);
         if (v.matches("[0-9a-fA-F]{3}") || v.matches("[0-9a-fA-F]{6}")) return true;
-        return TextColor.parseColor(s.trim().toLowerCase(java.util.Locale.ROOT)) != null;
+        if (s.trim().startsWith("#") || !v.matches("[a-zA-Z_]+")) return false;
+        return TextColor.parseColor(v.toLowerCase(java.util.Locale.ROOT)) != null;
     }
 }

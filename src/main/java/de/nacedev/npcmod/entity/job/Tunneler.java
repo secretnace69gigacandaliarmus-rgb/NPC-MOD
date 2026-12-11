@@ -149,11 +149,14 @@ public final class Tunneler {
         // 2) An der Stollenspitze stehen
         if (planNext == null && !standingAt(cursor)) {
             int r = mover.stand(cursor, false);
-            if (r == Mover.FAILED) {
-                if (++standFails >= 2 && npc.position().distanceToSqr(cursor.getX() + 0.5D, cursor.getY(), cursor.getZ() + 0.5D) < 16.0D) {
-                    npc.moveTo(cursor.getX() + 0.5D, cursor.getY(), cursor.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
-                    standFails = 0;
-                }
+            standFails++;
+            boolean close = npc.position().distanceToSqr(cursor.getX() + 0.5D, cursor.getY(), cursor.getZ() + 0.5D) < 16.0D;
+            if (r == Mover.ARRIVED) {
+                npc.getMoveControl().setWantedPosition(cursor.getX() + 0.5D, cursor.getY(), cursor.getZ() + 0.5D, Mover.WALK);
+            }
+            if ((r == Mover.FAILED || standFails > 60) && close) {
+                npc.moveTo(cursor.getX() + 0.5D, cursor.getY(), cursor.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
+                standFails = 0;
             }
             return RUNNING;
         }
@@ -210,8 +213,15 @@ public final class Tunneler {
 
         // 6) Einen Schritt vorgehen
         int r = mover.stand(next, false);
-        if (r == Mover.MOVING) return RUNNING;
-        if (r == Mover.FAILED) {
+        if (r == Mover.MOVING) {
+            if (++standFails > 100) {
+                npc.moveTo(next.getX() + 0.5D, next.getY(), next.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
+                standFails = 0;
+            }
+            return RUNNING;
+        }
+        standFails = 0;
+        if (r == Mover.FAILED || !standingAt(next)) {
             npc.moveTo(next.getX() + 0.5D, next.getY(), next.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
         }
         cursor = next;

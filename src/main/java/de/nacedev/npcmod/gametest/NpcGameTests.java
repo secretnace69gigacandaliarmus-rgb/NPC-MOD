@@ -365,6 +365,47 @@ public final class NpcGameTests {
         });
     }
 
+    @GameTest(template = "mine", timeoutTicks = 8000, batch = "stoneage")
+    public static void playerModeStoneAge(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(8, 20, 3), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.getInventory().addItem(new ItemStack(Items.WOODEN_PICKAXE));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 16));
+        npc.getInventory().addItem(new ItemStack(Items.STICK, 8));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        npc.getInventory().addItem(new ItemStack(Items.BREAD, 8));
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            boolean pick = Inv.countAll(npc, s -> s.is(Items.STONE_PICKAXE)) > 0;
+            boolean furnace = Inv.countAll(npc, s -> s.is(Items.FURNACE)) > 0;
+            helper.assertTrue(pick && furnace, "Noch keine Steinspitzhacke und kein Ofen" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Stein abgebaut, Steinspitzhacke und Ofen gebaut{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 4000, batch = "ironage")
+    public static void playerModeSmeltsIron(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(6, 3, 6), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.getInventory().addItem(new ItemStack(Items.STONE_PICKAXE));
+        npc.getInventory().addItem(new ItemStack(Items.FURNACE));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        npc.getInventory().addItem(new ItemStack(Items.RAW_IRON, 6));
+        npc.getInventory().addItem(new ItemStack(Items.COAL, 4));
+        npc.getInventory().addItem(new ItemStack(Items.STICK, 8));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 8));
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            boolean pick = Inv.countAll(npc, s -> s.is(Items.IRON_PICKAXE)) > 0;
+            helper.assertTrue(pick, "Noch keine Eisenspitzhacke (Eisenbarren: " + Inv.countAll(npc, s -> s.is(Items.IRON_INGOT)) + ")" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Spieler-Modus: Eisen im Ofen geschmolzen und Eisenspitzhacke gebaut{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
     @GameTest(template = "flat", timeoutTicks = 2400, batch = "house")
     public static void playerModeBuildsHouse(GameTestHelper helper) {
         NpcEntity npc = npc(helper, new BlockPos(3, 3, 3), NpcJob.PLAYER, 0.0F);
