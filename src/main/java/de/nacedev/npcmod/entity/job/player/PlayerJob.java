@@ -159,6 +159,7 @@ public class PlayerJob extends Job {
         }
         recentDeaths++;
         deathPos = null;
+        remember("gestorben (" + source.getMsgId() + ")");
         // Nicht zurueck in Lava, in die Tiefe oder ins Nichts laufen - und nach mehreren Toden aufgeben
         boolean dangerous = source.is(net.minecraft.tags.DamageTypeTags.IS_FALL) || source.is(net.minecraft.tags.DamageTypeTags.IS_FIRE)
                 || source.is(net.minecraft.world.damagesource.DamageTypes.FELL_OUT_OF_WORLD) || source.is(net.minecraft.tags.DamageTypeTags.IS_DROWNING)

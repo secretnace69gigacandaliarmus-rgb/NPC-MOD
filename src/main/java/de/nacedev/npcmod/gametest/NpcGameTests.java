@@ -81,7 +81,8 @@ public final class NpcGameTests {
             ItemStack s = npc.getInventory().getItem(i);
             if (!s.isEmpty()) inv.append(s.getCount()).append("x").append(s.getItem()).append(' ');
         }
-        String extra = npc.npcBrain().job() instanceof PlayerJob pj ? " Ziel=" + pj.debugGoal() : "";
+        String extra = npc.npcBrain().job() instanceof PlayerJob pj ? " Ziel=" + pj.debugGoal()
+                : npc.npcBrain().job() instanceof MinerJob mj && mj.tunneler().started() ? " Stollen={" + mj.tunneler().debug() + "}" : "";
         return " | NPC rel " + npc.blockPosition().subtract(o).toShortString() + " Status='" + npc.getStatus() + "' Info='"
                 + npc.npcBrain().describe() + "' Fehler=" + npc.npcBrain().errorCount() + " Hand=" + npc.getMainHandItem().getItem()
                 + " Leben=" + npc.getHealth() + extra + " Inventar=[" + inv + "]";
@@ -308,6 +309,44 @@ public final class NpcGameTests {
             helper.assertTrue(iron >= 2 && coal >= 1, "Erze nicht abgebaut (Eisen " + iron + ", Kohle " + coal + ")" + info(helper, npc));
             helper.assertTrue(npc.getHealth() >= npc.getMaxHealth() - 1.0F, "NPC hat sich verletzt" + info(helper, npc));
             NpcMod.LOGGER.info("[NpcTest] Bergmann hat Treppe gegraben und Erze abgebaut{}", info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "mine", timeoutTicks = 3000, batch = "ravine")
+    public static void minerAvoidsRavine(GameTestHelper helper) {
+        // Tiefe Schlucht quer zur Treppe (z = 7..8): nicht hineinfallen und keine Bruecke hineinbauen
+        for (int x = 0; x < 16; x++) {
+            for (int z = 7; z <= 8; z++) {
+                for (int y = 5; y <= 19; y++) helper.setBlock(new BlockPos(x, y, z), Blocks.AIR);
+            }
+        }
+        NpcEntity npc = npc(helper, new BlockPos(8, 20, 3), NpcJob.MINER, 0.0F);
+        npc.settings.mineY = helper.absolutePos(new BlockPos(0, 12, 0)).getY();
+        npc.applySettings(false);
+        npc.getInventory().addItem(new ItemStack(Items.IRON_PICKAXE));
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 32));
+        int targetY = npc.settings.mineY;
+        int fallen = helper.absolutePos(new BlockPos(0, 10, 0)).getY();
+        helper.onEachTick(() -> {
+            if (npc.isAlive() && npc.getY() < fallen) helper.fail("In die Schlucht gefallen" + info(helper, npc));
+        });
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            MinerJob job = npc.npcBrain().job() instanceof MinerJob m ? m : null;
+            helper.assertTrue(job != null && job.tunneler().started(), "Bergbau nicht gestartet" + info(helper, npc));
+            helper.assertTrue(job.tunneler().cursor.getY() <= targetY && job.tunneler().dug >= 10, "Noch nicht tief genug" + info(helper, npc));
+            helper.assertTrue(npc.getHealth() >= npc.getMaxHealth() - 1.0F, "NPC hat sich verletzt" + info(helper, npc));
+            for (int x = 0; x < 16; x++) {
+                for (int z = 7; z <= 8; z++) {
+                    for (int y = 5; y <= 19; y++) {
+                        if (!helper.getBlockState(new BlockPos(x, y, z)).isAir()) {
+                            helper.fail("In die Schlucht gebaut bei " + x + ", " + y + ", " + z + info(helper, npc));
+                        }
+                    }
+                }
+            }
+            NpcMod.LOGGER.info("[NpcTest] Bergmann ist der Schlucht ausgewichen{}", info(helper, npc));
             cleanup(npc);
         });
     }

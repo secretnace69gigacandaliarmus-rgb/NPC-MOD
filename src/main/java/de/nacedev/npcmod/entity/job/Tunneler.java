@@ -209,8 +209,9 @@ public final class Tunneler {
         // 5) Boden sichern (Bruecke ueber Luecken)
         BlockPos floor = next.below();
         if (!BlockRules.solidGround(level, floor)) {
-            // Hoechstens ein paar Bloecke Bruecke am Stueck, sonst ausweichen (nicht ins Leere bauen)
-            if (BlockRules.isLava(level.getBlockState(floor)) || bridges >= 4 || !placeFiller(floor)) {
+            // Nur ueber flache Luecken bauen (ein Sturz waere harmlos), hoechstens ein paar Bloecke am Stueck,
+            // sonst ausweichen: nie ueber Schluchten, Lava oder ins Leere
+            if (BlockRules.isLava(level.getBlockState(floor)) || bridges >= 4 || !shallowGap(level, floor) || !placeFiller(floor)) {
                 planNext = null;
                 bridges = 0;
                 return turnOrBlock();
@@ -243,6 +244,17 @@ public final class Tunneler {
         maybeTorch(level);
         updateMode();
         return MOVED;
+    }
+
+    /** Ist unter dieser Luecke nach hoechstens drei Bloecken fester Boden (ohne Lava)? */
+    private static boolean shallowGap(ServerLevel level, BlockPos floor) {
+        for (int i = 1; i <= 3; i++) {
+            BlockPos b = floor.below(i);
+            BlockState s = level.getBlockState(b);
+            if (BlockRules.isLava(s)) return false;
+            if (BlockRules.solidGround(level, b)) return true;
+        }
+        return false;
     }
 
     private void addTrail(BlockPos p) {
