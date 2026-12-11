@@ -1,0 +1,10 @@
+/build/
+/run/
+/run-data/
+/.gradle/
+/out/
+*.iml
+.idea/
+/bin/
+/mcmodsrepo/
+javac.*.args

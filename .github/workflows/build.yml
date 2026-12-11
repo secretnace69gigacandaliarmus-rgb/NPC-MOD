@@ -1,0 +1,86 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Mod bauen
+        id: build
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
+
+      - name: JAR als Artefakt hochladen
+        if: steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: npcmod
+          path: build/libs/*.jar
+
+      - name: Automatische NPC-Tests in einer echten Minecraft-Welt (GameTests)
+        id: gametest
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 25
+        run: |
+          ./gradlew runGameTestServer --no-daemon 2>&1 | tee gametest.log
+          exit ${PIPESTATUS[0]}
+
+      - name: Test-Ergebnisse
+        if: always()
+        run: |
+          touch build.log gametest.log
+          echo "==== FEHLER BEIM BAUEN ===="
+          grep -E "error:|warning: \[removal\]|FAILED|BUILD" build.log | head -n 100 || true
+          echo "==== GAMETEST-ZUSAMMENFASSUNG ===="
+          grep -E "NpcTest|GAME TESTS|required tests|tests passed|failed|Failed|FAILED|Exception|NPC-Mod" gametest.log | tail -n 200 || true
+
+      - name: Protokolle intern ablegen (Entwurf, nicht oeffentlich)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          touch build.log gametest.log
+          for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name=="ci-logs") | .id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
+          done
+          gh release create "ci-logs-${{ github.run_number }}" --draft --title "ci-logs" --notes "Interne Build-Protokolle (Entwurf) fuer ${{ github.sha }}" build.log gametest.log
+          exit 0
+
+      - name: Version lesen
+        id: ver
+        run: echo "version=$(grep '^mod_version=' gradle.properties | cut -d= -f2 | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+      - name: Alte Release dieser Version ersetzen
+        if: steps.build.outcome == 'success' && steps.gametest.outcome == 'success' && github.ref == 'refs/heads/main' && !contains(steps.ver.outputs.version, 'dev')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete "v${{ steps.ver.outputs.version }}" --cleanup-tag --yes -R "${{ github.repository }}" || true
+
+      - name: Release mit fertiger Forge-JAR erstellen
+        if: steps.build.outcome == 'success' && steps.gametest.outcome == 'success' && github.ref == 'refs/heads/main' && !contains(steps.ver.outputs.version, 'dev')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: NPC-Mod ${{ steps.ver.outputs.version }} (Forge 1.20.1)
+          body_path: RELEASE_NOTES.md
+          files: build/libs/*.jar
+          make_latest: true

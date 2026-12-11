@@ -1,0 +1,47 @@
+name: DevLibs (intern)
+
+# Nur fuer die Entwicklung: packt die Minecraft/Forge-Bibliotheken als nicht-oeffentlichen Entwurf,
+# damit die Mod auch ausserhalb von GitHub kompiliert werden kann.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  libs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Bibliotheken exportieren
+        run: |
+          chmod +x gradlew
+          ./gradlew exportDevLibs --no-daemon
+          echo "---- gefundene Minecraft-Jars ----"
+          find ~/.gradle/caches/forge_gradle -name "*.jar" | grep -i -E "mapped|sources|client-extra" | head -50
+          mkdir -p build/devlibs/sources
+          for f in $(find ~/.gradle/caches/forge_gradle -name "*mapped_official*sources*.jar"); do cp "$f" build/devlibs/sources/ || true; done
+          ls -la build/devlibs build/devlibs/sources | head -200
+          du -sh build/devlibs
+
+      - name: Paket bauen
+        run: |
+          cd build/devlibs && zip -q -r ../../devlibs.zip . && cd ../..
+          ls -la devlibs.zip
+
+      - name: Als Entwurf hochladen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name=="devlibs") | .id'); do
+            gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
+          done
+          gh release create "devlibs-${{ github.run_number }}" --draft --title "devlibs" --notes "intern" devlibs.zip
