@@ -1,0 +1,630 @@
+package de.nacedev.npcmod.entity;
+
+import de.nacedev.npcmod.entity.goal.NpcCombatGoal;
+import de.nacedev.npcmod.entity.goal.NpcJobGoal;
+import de.nacedev.npcmod.entity.goal.NpcLookAtPlayerGoal;
+import de.nacedev.npcmod.entity.goal.NpcTargetGoals;
+import de.nacedev.npcmod.item.NpcToolItem;
+import de.nacedev.npcmod.network.NpcNetwork;
+import de.nacedev.npcmod.network.OpenDialogPacket;
+import de.nacedev.npcmod.util.Gear;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.TextColor;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.world.DifficultyInstance;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.SpawnGroupData;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.FloatGoal;
+import net.minecraft.world.entity.ai.goal.OpenDoorGoal;
+import net.minecraft.world.entity.ai.goal.RandomLookAroundGoal;
+import net.minecraft.world.entity.ai.navigation.GroundPathNavigation;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.npc.InventoryCarrier;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.ServerLevelAccessor;
+import net.minecraft.world.phys.AABB;
+
+import javax.annotation.Nullable;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+/**
+ * Der NPC: sieht aus wie ein Spieler (beliebiger Skin), hat ein Inventar, kann Tueren oeffnen,
+ * Werkzeuge benutzen, kaempfen, sprechen und verschiedene Aufgaben erledigen.
+ */
+public class NpcEntity extends PathfinderMob implements InventoryCarrier {
+    private static final EntityDataAccessor<String> DATA_SKIN = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<Byte> DATA_MODEL = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.BYTE);
+    private static final EntityDataAccessor<Integer> DATA_JOB = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.INT);
+    private static final EntityDataAccessor<Float> DATA_SCALE = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.FLOAT);
+    private static final EntityDataAccessor<String> DATA_SPEECH = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<String> DATA_STATUS = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.STRING);
+    private static final EntityDataAccessor<CompoundTag> DATA_PATH = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.COMPOUND_TAG);
+    private static final EntityDataAccessor<Byte> DATA_FLAGS = SynchedEntityData.defineId(NpcEntity.class, EntityDataSerializers.BYTE);
+
+    private static final int FLAG_SHOW_STATUS = 1;
+
+    public final NpcSettings settings = new NpcSettings();
+    private final SimpleContainer inventory = new SimpleContainer(27);
+    private NpcBrain npcBrain;
+
+    @Nullable
+    private UUID owner;
+    @Nullable
+    private BlockPos home;
+    private float homeYaw;
+
+    private int speechTicks;
+    @Nullable
+    private UUID talkingTo;
+    private int talkTicks;
+    private final Map<UUID, Long> greeted = new HashMap<>();
+    private boolean working;
+    private int workingTicks;
+    private boolean applyingName;
+
+    public NpcEntity(EntityType<? extends NpcEntity> type, Level level) {
+        super(type, level);
+        this.setPersistenceRequired();
+        this.setCanPickUpLoot(false);
+        if (this.getNavigation() instanceof GroundPathNavigation nav) {
+            nav.setCanOpenDoors(true);
+            nav.setCanFloat(true);
+        }
+        for (EquipmentSlot slot : EquipmentSlot.values()) this.setDropChance(slot, 2.0F);
+        this.xpReward = 0;
+        this.inventory.addListener(c -> Gear.markDirty(this));
+    }
+
+    public static AttributeSupplier.Builder createAttributes() {
+        return PathfinderMob.createMobAttributes()
+                .add(Attributes.MAX_HEALTH, 20.0D)
+                .add(Attributes.MOVEMENT_SPEED, 0.5D)
+                .add(Attributes.ATTACK_DAMAGE, 1.0D)
+                .add(Attributes.ATTACK_SPEED, 4.0D)
+                .add(Attributes.FOLLOW_RANGE, 48.0D);
+    }
+
+    // ------------------------------------------------------------------ Daten
+
+    @Override
+    protected void defineSynchedData() {
+        super.defineSynchedData();
+        this.entityData.define(DATA_SKIN, "");
+        this.entityData.define(DATA_MODEL, (byte) 0);
+        this.entityData.define(DATA_JOB, 0);
+        this.entityData.define(DATA_SCALE, 1.0F);
+        this.entityData.define(DATA_SPEECH, "");
+        this.entityData.define(DATA_STATUS, "");
+        this.entityData.define(DATA_PATH, new CompoundTag());
+        this.entityData.define(DATA_FLAGS, (byte) FLAG_SHOW_STATUS);
+    }
+
+    @Override
+    public void onSyncedDataUpdated(EntityDataAccessor<?> key) {
+        super.onSyncedDataUpdated(key);
+        if (DATA_SCALE.equals(key)) this.refreshDimensions();
+    }
+
+    public NpcBrain npcBrain() {
+        if (npcBrain == null) npcBrain = new NpcBrain(this);
+        return npcBrain;
+    }
+
+    @Override
+    public SimpleContainer getInventory() {
+        return inventory;
+    }
+
+    public String getSkinSource() {
+        return this.entityData.get(DATA_SKIN);
+    }
+
+    public int getSkinModel() {
+        return this.entityData.get(DATA_MODEL);
+    }
+
+    public NpcJob getSyncedJob() {
+        return NpcJob.byOrdinal(this.entityData.get(DATA_JOB));
+    }
+
+    public String getSpeech() {
+        return this.entityData.get(DATA_SPEECH);
+    }
+
+    public String getStatus() {
+        return this.entityData.get(DATA_STATUS);
+    }
+
+    public boolean showsStatus() {
+        return (this.entityData.get(DATA_FLAGS) & FLAG_SHOW_STATUS) != 0;
+    }
+
+    public CompoundTag getSyncedPath() {
+        return this.entityData.get(DATA_PATH);
+    }
+
+    public void setStatus(String status) {
+        if (!status.equals(this.entityData.get(DATA_STATUS))) this.entityData.set(DATA_STATUS, status);
+    }
+
+    /** Fuer die Skin-Vorschau im Editor (nur auf dem Client, wird vom Server wieder ueberschrieben). */
+    public void previewSkin(String skin, int model) {
+        this.entityData.set(DATA_SKIN, skin);
+        this.entityData.set(DATA_MODEL, (byte) model);
+    }
+
+    @Override
+    public float getScale() {
+        return this.entityData.get(DATA_SCALE);
+    }
+
+    @Override
+    protected float getStandingEyeHeight(Pose pose, EntityDimensions dims) {
+        return dims.height * 0.9F;
+    }
+
+    @Nullable
+    public UUID getOwnerId() {
+        return owner;
+    }
+
+    public void setOwnerId(@Nullable UUID id) {
+        this.owner = id;
+    }
+
+    @Nullable
+    public Player getOwnerPlayer() {
+        return owner == null ? null : this.level().getPlayerByUUID(owner);
+    }
+
+    public BlockPos getHome() {
+        if (home == null) home = this.blockPosition();
+        return home;
+    }
+
+    public float getHomeYaw() {
+        return homeYaw;
+    }
+
+    public void setHome(BlockPos pos, float yaw) {
+        this.home = pos.immutable();
+        this.homeYaw = yaw;
+    }
+
+    public boolean isWorking() {
+        return working;
+    }
+
+    /** Jobs melden jeden Tick, dass sie gerade beschaeftigt sind (dann schaut der NPC keine Spieler an). */
+    public void markWorking() {
+        this.working = true;
+        this.workingTicks = 10;
+    }
+
+    public boolean isTalking() {
+        return talkingTo != null;
+    }
+
+    // ------------------------------------------------------------------ Einstellungen
+
+    /** Uebernimmt die Einstellungen (Name, Skin, Groesse, Leben ...) in den NPC. */
+    public void applySettings(boolean healToFull) {
+        settings.clamp();
+        this.entityData.set(DATA_SKIN, settings.skin);
+        this.entityData.set(DATA_MODEL, (byte) settings.model);
+        this.entityData.set(DATA_JOB, settings.job.ordinal());
+        this.entityData.set(DATA_SCALE, settings.scale);
+        this.entityData.set(DATA_PATH, settings.path.save());
+        this.entityData.set(DATA_FLAGS, (byte) (settings.showStatus ? FLAG_SHOW_STATUS : 0));
+        int color = NpcSettings.parseColor(settings.nameColor);
+        applyingName = true;
+        this.setCustomName(Component.literal(settings.name).withStyle(s -> s.withColor(TextColor.fromRgb(color))));
+        applyingName = false;
+        this.setCustomNameVisible(settings.showName);
+        AttributeInstance hp = this.getAttribute(Attributes.MAX_HEALTH);
+        if (hp != null && hp.getBaseValue() != settings.maxHealth) {
+            hp.setBaseValue(settings.maxHealth);
+            if (healToFull || this.getHealth() > this.getMaxHealth()) this.setHealth(this.getMaxHealth());
+        }
+        float drop = settings.dropItems ? 2.0F : 0.0F;
+        for (EquipmentSlot slot : EquipmentSlot.values()) this.setDropChance(slot, drop);
+        this.refreshDimensions();
+        if (!this.level().isClientSide) npcBrain().onSettingsChanged();
+    }
+
+    @Override
+    public void setCustomName(@Nullable Component name) {
+        super.setCustomName(name);
+        // Umbenennen mit Namensschild: Namen in die Einstellungen uebernehmen
+        if (!applyingName && name != null && !this.level().isClientSide && !name.getString().equals(settings.name)) {
+            settings.name = name.getString();
+            applySettings(false);
+        }
+    }
+
+    // ------------------------------------------------------------------ KI
+
+    @Override
+    protected void registerGoals() {
+        this.goalSelector.addGoal(0, new FloatGoal(this));
+        this.goalSelector.addGoal(1, new OpenDoorGoal(this, true));
+        this.goalSelector.addGoal(2, new NpcCombatGoal(this));
+        this.goalSelector.addGoal(3, new NpcJobGoal(this));
+        this.goalSelector.addGoal(8, new NpcLookAtPlayerGoal(this));
+        this.goalSelector.addGoal(9, new RandomLookAroundGoal(this) {
+            @Override
+            public boolean canUse() {
+                return !NpcEntity.this.isWorking() && !NpcEntity.this.isTalking() && super.canUse();
+            }
+        });
+        NpcTargetGoals.register(this);
+    }
+
+    @Override
+    public void aiStep() {
+        this.updateSwingTime();
+        super.aiStep();
+        if (!this.level().isClientSide) serverTick();
+    }
+
+    private void serverTick() {
+        if (workingTicks > 0 && --workingTicks == 0) working = false;
+        if (speechTicks > 0 && --speechTicks == 0) this.entityData.set(DATA_SPEECH, "");
+
+        if (talkingTo != null) {
+            Player p = this.level().getPlayerByUUID(talkingTo);
+            if (p == null || --talkTicks <= 0 || p.distanceToSqr(this) > 100.0D) {
+                talkingTo = null;
+            } else {
+                this.getNavigation().stop();
+                this.getLookControl().setLookAt(p, 30.0F, 30.0F);
+            }
+        }
+
+        if (this.tickCount % 4 == 0) pickUpNearbyItems();
+        if (this.tickCount % 20 == 0) greetPlayers();
+        if (this.tickCount % 80 == 0 && this.getHealth() < this.getMaxHealth() && this.hurtTime == 0
+                && this.tickCount - this.getLastHurtByMobTimestamp() > 200) {
+            this.heal(1.0F);
+        }
+        Gear.tick(this);
+    }
+
+    private void pickUpNearbyItems() {
+        if (!this.isAlive() || this.isTalking()) return;
+        AABB box = this.getBoundingBox().inflate(1.0D, 0.5D, 1.0D);
+        List<ItemEntity> items = this.level().getEntitiesOfClass(ItemEntity.class, box);
+        for (ItemEntity item : items) {
+            if (item.isRemoved() || item.getItem().isEmpty() || item.hasPickUpDelay()) continue;
+            if (!this.wantsToPickUp(item.getItem())) continue;
+            InventoryCarrier.pickUpItem(this, this, item);
+        }
+    }
+
+    @Override
+    public boolean wantsToPickUp(ItemStack stack) {
+        return !stack.isEmpty() && this.inventory.canAddItem(stack) && npcBrain().wants(stack);
+    }
+
+    private void greetPlayers() {
+        if (settings.greeting.isBlank() || isTalking()) return;
+        long now = this.level().getGameTime();
+        for (Player p : this.level().getEntitiesOfClass(Player.class, this.getBoundingBox().inflate(5.0D))) {
+            if (p.isSpectator() || !p.isAlive()) continue;
+            Long last = greeted.get(p.getUUID());
+            if (last != null && now - last < 1200L) continue;
+            greeted.put(p.getUUID(), now);
+            String text = fill(settings.greeting, p);
+            this.getLookControl().setLookAt(p, 30.0F, 30.0F);
+            say(text);
+            p.sendSystemMessage(chatLine(text));
+            break;
+        }
+    }
+
+    // ------------------------------------------------------------------ Sprechen
+
+    /** Sprechblase ueber dem Kopf. */
+    public void say(String text) {
+        say(text, 100);
+    }
+
+    public void say(String text, int ticks) {
+        String t = text.replace('\n', ' ');
+        if (t.length() > 160) t = t.substring(0, 157) + "...";
+        this.entityData.set(DATA_SPEECH, t);
+        this.speechTicks = ticks;
+    }
+
+    public Component chatLine(String text) {
+        return Component.literal("<").append(this.getDisplayName()).append("> ").append(Component.literal(text));
+    }
+
+    /** Schreibt in den Chat wie ein Spieler (wenn Chat-Nachrichten an sind) und zeigt eine Sprechblase. */
+    public void chat(String text) {
+        say(text);
+        if (!settings.chat) return;
+        MinecraftServer server = this.level().getServer();
+        if (server != null) server.getPlayerList().broadcastSystemMessage(chatLine(text), false);
+    }
+
+    public String fill(String text, Player player) {
+        return text.replace("{player}", player.getGameProfile().getName()).replace("{npc}", settings.name);
+    }
+
+    // ------------------------------------------------------------------ Dialog
+
+    public void startDialog(ServerPlayer player) {
+        openDialogPage(player, 0);
+    }
+
+    public void openDialogPage(ServerPlayer player, int page) {
+        Dialog dialog = settings.dialog;
+        if (page < 0 || page >= dialog.pages.size()) {
+            endDialog(player);
+            return;
+        }
+        Dialog.Page p = dialog.pages.get(page);
+        String text = fill(p.text, player);
+        talkingTo = player.getUUID();
+        talkTicks = 1200;
+        this.getNavigation().stop();
+        say(text, 160);
+        String[] labels = new String[p.options.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = fill(p.options.get(i).label, player);
+        boolean hasNext = page + 1 < dialog.pages.size();
+        NpcNetwork.sendTo(player, new OpenDialogPacket(this.getId(), page, text, labels, hasNext));
+    }
+
+    public void endDialog(ServerPlayer player) {
+        if (player.getUUID().equals(talkingTo)) talkingTo = null;
+        NpcNetwork.sendTo(player, OpenDialogPacket.close(this.getId()));
+    }
+
+    public void handleDialogChoice(ServerPlayer player, int page, int option) {
+        if (!player.getUUID().equals(talkingTo) || player.distanceToSqr(this) > 100.0D) return;
+        Dialog dialog = settings.dialog;
+        if (page < 0 || page >= dialog.pages.size()) {
+            endDialog(player);
+            return;
+        }
+        if (option == -3) { // Spieler hat das Fenster geschlossen
+            talkingTo = null;
+            return;
+        }
+        Dialog.Page p = dialog.pages.get(page);
+        int target;
+        if (option >= 0 && option < p.options.size()) {
+            Dialog.Option o = p.options.get(option);
+            if (!o.command.isBlank()) runCommand(o.command, player);
+            target = dialog.resolve(page, o.target);
+        } else {
+            target = dialog.resolve(page, Dialog.TARGET_NEXT);
+        }
+        if (target >= 0) openDialogPage(player, target);
+        else endDialog(player);
+    }
+
+    private void runCommand(String command, ServerPlayer player) {
+        MinecraftServer server = this.level().getServer();
+        if (server == null) return;
+        String c = command.trim();
+        if (c.startsWith("/")) c = c.substring(1);
+        c = fill(c, player);
+        CommandSourceStack src = this.createCommandSourceStack().withPermission(2).withSuppressedOutput();
+        try {
+            server.getCommands().performPrefixedCommand(src, c);
+        } catch (Exception e) {
+            de.nacedev.npcmod.NpcMod.LOGGER.warn("NPC-Befehl fehlgeschlagen: {}", c, e);
+        }
+    }
+
+    // ------------------------------------------------------------------ Interaktion
+
+    public boolean canEdit(Player player) {
+        return player.isCreative() || player.hasPermissions(2) || (owner != null && owner.equals(player.getUUID()));
+    }
+
+    @Override
+    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        ItemStack stack = player.getItemInHand(hand);
+        if (stack.getItem() instanceof NpcToolItem) {
+            if (!this.level().isClientSide && player instanceof ServerPlayer sp) {
+                if (canEdit(sp)) {
+                    NpcToolItem.stopPathEdit(stack, sp, false);
+                    NpcNetwork.openEditor(sp, this);
+                } else {
+                    sp.displayClientMessage(Component.literal("Du darfst diesen NPC nicht bearbeiten.").withStyle(ChatFormatting.RED), true);
+                }
+            }
+            return InteractionResult.sidedSuccess(this.level().isClientSide);
+        }
+        if (hand != InteractionHand.MAIN_HAND) return InteractionResult.PASS;
+        if (!this.level().isClientSide && player instanceof ServerPlayer sp) {
+            if (this.getTarget() == sp) return InteractionResult.PASS;
+            if (!settings.dialog.isEmpty()) {
+                startDialog(sp);
+            } else {
+                this.getLookControl().setLookAt(sp, 30.0F, 30.0F);
+                npcBrain().onPlayerInteract(sp);
+            }
+        }
+        return InteractionResult.sidedSuccess(this.level().isClientSide);
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        if (settings.invulnerable && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return false;
+        Entity attacker = source.getEntity();
+        if (attacker instanceof Player p && p.getMainHandItem().getItem() instanceof NpcToolItem) return false;
+        boolean hurt = super.hurt(source, amount);
+        if (hurt && !this.level().isClientSide && attacker instanceof Player p) npcBrain().onHurtByPlayer(p);
+        return hurt;
+    }
+
+    @Override
+    public boolean isInvulnerableTo(DamageSource source) {
+        if (settings.invulnerable && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) return true;
+        return super.isInvulnerableTo(source);
+    }
+
+    @Override
+    public boolean doHurtTarget(Entity target) {
+        this.swing(InteractionHand.MAIN_HAND);
+        boolean ok = super.doHurtTarget(target);
+        if (ok) {
+            ItemStack weapon = this.getMainHandItem();
+            if (!weapon.isEmpty() && weapon.isDamageableItem()) {
+                weapon.hurtAndBreak(1, this, e -> e.broadcastBreakEvent(EquipmentSlot.MAINHAND));
+            }
+        }
+        return ok;
+    }
+
+    @Override
+    public boolean canAttack(LivingEntity target) {
+        if (target instanceof NpcEntity) return settings.job == NpcJob.ATTACK || this.getLastHurtByMob() == target;
+        return super.canAttack(target);
+    }
+
+    @Override
+    public void die(DamageSource source) {
+        if (!this.level().isClientSide && settings.chat && (settings.job == NpcJob.PLAYER || settings.job == NpcJob.FOLLOW)) {
+            MinecraftServer server = this.level().getServer();
+            if (server != null) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);
+        }
+        super.die(source);
+    }
+
+    @Override
+    protected void dropEquipment() {
+        super.dropEquipment();
+        if (!settings.dropItems) return;
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack s = inventory.removeItemNoUpdate(i);
+            if (!s.isEmpty() && !EnchantmentHelper.hasVanishingCurse(s)) this.spawnAtLocation(s);
+        }
+    }
+
+    @Override
+    public boolean removeWhenFarAway(double distance) {
+        return false;
+    }
+
+    @Override
+    protected SoundEvent getHurtSound(DamageSource source) {
+        return SoundEvents.PLAYER_HURT;
+    }
+
+    @Override
+    protected SoundEvent getDeathSound() {
+        return SoundEvents.PLAYER_DEATH;
+    }
+
+    @Override
+    public SoundSource getSoundSource() {
+        return SoundSource.NEUTRAL;
+    }
+
+    @Override
+    @Nullable
+    public SpawnGroupData finalizeSpawn(ServerLevelAccessor level, DifficultyInstance difficulty, MobSpawnType reason,
+                                        @Nullable SpawnGroupData data, @Nullable CompoundTag tag) {
+        SpawnGroupData result = super.finalizeSpawn(level, difficulty, reason, data, tag);
+        if (home == null) setHome(this.blockPosition(), this.getYRot());
+        if ("NPC".equals(settings.name)) settings.name = NpcNames.random(this.random);
+        applySettings(true);
+        return result;
+    }
+
+    @Override
+    public void onAddedToWorld() {
+        super.onAddedToWorld();
+        if (!this.level().isClientSide) {
+            if (home == null) setHome(this.blockPosition(), this.getYRot());
+            applySettings(false);
+        }
+    }
+
+    // ------------------------------------------------------------------ Speichern
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        tag.put("NpcSettings", settings.save());
+        tag.put("NpcInventory", inventory.createTag());
+        if (owner != null) tag.putUUID("NpcOwner", owner);
+        if (home != null) tag.putLong("NpcHome", home.asLong());
+        tag.putFloat("NpcHomeYaw", homeYaw);
+        CompoundTag brainTag = new CompoundTag();
+        npcBrain().save(brainTag);
+        tag.put("NpcBrain", brainTag);
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        super.readAdditionalSaveData(tag);
+        if (tag.contains("NpcSettings", Tag.TAG_COMPOUND)) settings.load(tag.getCompound("NpcSettings"));
+        if (tag.contains("NpcInventory", Tag.TAG_LIST)) inventory.fromTag(tag.getList("NpcInventory", Tag.TAG_COMPOUND));
+        owner = tag.hasUUID("NpcOwner") ? tag.getUUID("NpcOwner") : null;
+        home = tag.contains("NpcHome") ? BlockPos.of(tag.getLong("NpcHome")) : null;
+        homeYaw = tag.getFloat("NpcHomeYaw");
+        npcBrain().load(tag.getCompound("NpcBrain"));
+        if (this.level() instanceof ServerLevel) applySettings(false);
+    }
+
+    /** Kopie dieses NPCs (fuer "Kopieren" im Editor). */
+    @Nullable
+    public NpcEntity duplicate() {
+        if (!(this.level() instanceof ServerLevel level)) return null;
+        NpcEntity copy = de.nacedev.npcmod.registry.ModEntities.NPC.get().create(level);
+        if (copy == null) return null;
+        CompoundTag tag = new CompoundTag();
+        this.addAdditionalSaveData(tag);
+        tag.remove("NpcInventory");
+        tag.remove("NpcBrain");
+        tag.remove("ArmorItems");
+        tag.remove("HandItems");
+        copy.readAdditionalSaveData(tag);
+        copy.setUUID(UUID.randomUUID());
+        copy.moveTo(this.getX() + 1.0D, this.getY(), this.getZ(), this.getYRot(), 0.0F);
+        copy.setHome(copy.blockPosition(), this.getYRot());
+        copy.applySettings(true);
+        level.addFreshEntity(copy);
+        return copy;
+    }
+}

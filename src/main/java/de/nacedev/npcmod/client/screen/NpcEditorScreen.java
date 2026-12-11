@@ -1,0 +1,496 @@
+package de.nacedev.npcmod.client.screen;
+
+import de.nacedev.npcmod.client.NpcRenderer;
+import de.nacedev.npcmod.client.NpcSkins;
+import de.nacedev.npcmod.entity.Dialog;
+import de.nacedev.npcmod.entity.NpcEntity;
+import de.nacedev.npcmod.entity.NpcJob;
+import de.nacedev.npcmod.entity.NpcPath;
+import de.nacedev.npcmod.entity.NpcSettings;
+import de.nacedev.npcmod.network.NpcActionPacket;
+import de.nacedev.npcmod.network.NpcNetwork;
+import de.nacedev.npcmod.network.SaveNpcPacket;
+import de.nacedev.npcmod.util.SkinSource;
+import net.minecraft.ChatFormatting;
+import net.minecraft.Util;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.MultiLineEditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Der NPC-Editor mit vier Reitern: Allgemein, Skin, Aufgabe, Dialog.
+ */
+public class NpcEditorScreen extends Screen {
+    private static final int W = 330;
+    private static final int H = 250;
+    private static final String[] TABS = {"Allgemein", "Skin", "Aufgabe", "Dialog"};
+    private static int lastTab = 0;
+
+    private final NpcEntity npc;
+    private final NpcSettings edit = new NpcSettings();
+    private final CompoundTag info;
+    private final String originalSkin;
+    private final int originalModel;
+    private int tab = lastTab;
+    private int page;
+    private boolean saved;
+    private boolean confirmRemove;
+    private int left;
+    private int top;
+    private String lastPreviewSkin;
+
+    public NpcEditorScreen(NpcEntity npc, CompoundTag settings, CompoundTag info) {
+        super(Component.literal("NPC bearbeiten"));
+        this.npc = npc;
+        this.edit.load(settings);
+        this.info = info;
+        this.originalSkin = npc.getSkinSource();
+        this.originalModel = npc.getSkinModel();
+        this.lastPreviewSkin = edit.skin;
+    }
+
+    @Override
+    public boolean isPauseScreen() {
+        return false;
+    }
+
+    @Override
+    protected void init() {
+        left = (this.width - W) / 2;
+        top = Math.max(2, (this.height - H) / 2);
+        for (int i = 0; i < TABS.length; i++) {
+            final int t = i;
+            Button b = this.addRenderableWidget(Button.builder(Component.literal(TABS[i]), btn -> switchTab(t))
+                    .bounds(left + 8 + i * 79, top + 18, 76, 18).build());
+            b.active = i != tab;
+        }
+        switch (tab) {
+            case 0 -> initGeneral();
+            case 1 -> initSkin();
+            case 2 -> initJob();
+            default -> initDialog();
+        }
+        int y = top + H - 24;
+        this.addRenderableWidget(Button.builder(Component.literal("Speichern").withStyle(ChatFormatting.GREEN), b -> save(true))
+                .bounds(left + 8, y, 70, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Abbrechen"), b -> onClose())
+                .bounds(left + 82, y, 62, 20).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Inventar"), b -> {
+            save(false);
+            action(NpcActionPacket.INVENTORY);
+        }).bounds(left + 148, y, 58, 20).tooltip(Tooltip.create(Component.literal("Rüstung, Werkzeuge und Taschen des NPCs"))).build());
+        Button copy = this.addRenderableWidget(Button.builder(Component.literal("Kopieren"), b -> {
+            save(false);
+            action(NpcActionPacket.COPY);
+            this.onClose();
+        }).bounds(left + 210, y, 54, 20).tooltip(Tooltip.create(Component.literal("Erstellt eine Kopie neben dem NPC (Kreativmodus)"))).build());
+        copy.active = info.getBoolean("CanCopy");
+        this.addRenderableWidget(Button.builder(Component.literal(confirmRemove ? "Sicher?" : "Entfernen").withStyle(ChatFormatting.RED), b -> {
+            if (!confirmRemove) {
+                confirmRemove = true;
+                rebuildWidgets();
+                return;
+            }
+            saved = true;
+            action(NpcActionPacket.REMOVE);
+            this.onClose();
+        }).bounds(left + 268, y, 54, 20).build());
+    }
+
+    private void switchTab(int t) {
+        tab = t;
+        lastTab = t;
+        confirmRemove = false;
+        rebuildWidgets();
+    }
+
+    // ------------------------------------------------------------------ Allgemein
+
+    private void initGeneral() {
+        int x = left + 10;
+        EditBox name = new EditBox(this.font, x, top + 56, 140, 18, Component.literal("Name"));
+        name.setMaxLength(NpcSettings.MAX_NAME);
+        name.setValue(edit.name);
+        name.setResponder(v -> edit.name = v);
+        this.addRenderableWidget(name);
+
+        EditBox color = new EditBox(this.font, x + 148, top + 56, 62, 18, Component.literal("Farbe"));
+        color.setMaxLength(24);
+        color.setValue(edit.nameColor);
+        color.setHint(Component.literal("#FFAA00"));
+        color.setResponder(v -> {
+            edit.nameColor = v;
+            color.setTextColor(NpcSettings.isValidColor(v) ? 0xE0E0E0 : 0xFF5555);
+        });
+        color.setTooltip(Tooltip.create(Component.literal("HTML-Farbcode wie #FF5555 oder #F55, oder ein Name wie gold, red, aqua")));
+        this.addRenderableWidget(color);
+
+        this.addRenderableWidget(toggle(x, top + 82, "Name anzeigen", edit.showName, v -> edit.showName = v));
+        this.addRenderableWidget(toggle(x + 108, top + 82, "Unverwundbar", edit.invulnerable, v -> edit.invulnerable = v));
+        this.addRenderableWidget(toggle(x, top + 106, "Wehrt sich", edit.defend, v -> edit.defend = v));
+        this.addRenderableWidget(toggle(x + 108, top + 106, "Schaut Spieler an", edit.lookAtPlayers, v -> edit.lookAtPlayers = v));
+        this.addRenderableWidget(toggle(x, top + 130, "Tätigkeit zeigen", edit.showStatus, v -> edit.showStatus = v));
+        this.addRenderableWidget(toggle(x + 108, top + 130, "Items beim Tod", edit.dropItems, v -> edit.dropItems = v));
+
+        this.addRenderableWidget(toggle(x, top + 154, "Chat-Nachrichten", edit.chat, v -> edit.chat = v));
+        this.addRenderableWidget(Button.builder(Component.literal("Zu mir teleportieren"), b -> action(NpcActionPacket.TELEPORT_TO_PLAYER))
+                .bounds(x + 108, top + 154, 104, 20).build());
+
+        this.addRenderableWidget(new AbstractSliderButton(x, top + 178, 104, 20, Component.empty(), (edit.scale - 0.25D) / 2.75D) {
+            {
+                updateMessage();
+            }
+
+            @Override
+            protected void updateMessage() {
+                setMessage(Component.literal(String.format(Locale.GERMANY, "Größe: %.2f", 0.25D + value * 2.75D)));
+            }
+
+            @Override
+            protected void applyValue() {
+                edit.scale = (float) (Math.round((0.25D + value * 2.75D) * 20.0D) / 20.0D);
+            }
+        });
+        EditBox hp = new EditBox(this.font, x + 160, top + 179, 48, 18, Component.literal("Leben"));
+        hp.setMaxLength(6);
+        hp.setValue(trimFloat(edit.maxHealth));
+        hp.setFilter(s -> s.matches("\\d{0,4}([.,]\\d?)?"));
+        hp.setResponder(v -> {
+            try {
+                edit.maxHealth = Float.parseFloat(v.replace(',', '.'));
+            } catch (NumberFormatException ignored) {
+            }
+        });
+        this.addRenderableWidget(hp);
+    }
+
+    // ------------------------------------------------------------------ Skin
+
+    private void initSkin() {
+        int x = left + 10;
+        EditBox skin = new EditBox(this.font, x, top + 58, 220, 18, Component.literal("Skin"));
+        skin.setMaxLength(NpcSettings.MAX_SKIN);
+        skin.setValue(edit.skin);
+        skin.setHint(Component.literal("Spielername, Bild-Link oder HTML-Code"));
+        skin.setResponder(v -> edit.skin = v.trim());
+        this.addRenderableWidget(skin);
+
+        this.addRenderableWidget(CycleButton.<Integer>builder(v -> Component.literal(switch (v) {
+                    case NpcSettings.MODEL_CLASSIC -> "Klassisch (Steve)";
+                    case NpcSettings.MODEL_SLIM -> "Schmal (Alex)";
+                    default -> "Automatisch";
+                }))
+                .withValues(List.of(NpcSettings.MODEL_AUTO, NpcSettings.MODEL_CLASSIC, NpcSettings.MODEL_SLIM))
+                .withInitialValue(edit.model)
+                .create(x, top + 82, 220, 20, Component.literal("Modell"), (b, v) -> {
+                    edit.model = v;
+                    preview();
+                }));
+        this.addRenderableWidget(Button.builder(Component.literal("Vorschau / neu laden"), b -> {
+            NpcSkins.reload(edit.skin);
+            preview();
+        }).bounds(x, top + 106, 108, 20).tooltip(Tooltip.create(Component.literal("Lädt den Skin neu (z.B. wenn sich das Bild geändert hat)"))).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Skin-Ordner öffnen"), b -> Util.getPlatform().openFile(NpcSkins.skinFolder()))
+                .bounds(x + 112, top + 106, 108, 20)
+                .tooltip(Tooltip.create(Component.literal("Lege dort PNG-Skins ab und trage file:name.png ein"))).build());
+    }
+
+    private void preview() {
+        npc.previewSkin(edit.skin, edit.model);
+        lastPreviewSkin = edit.skin;
+    }
+
+    // ------------------------------------------------------------------ Aufgabe
+
+    private void initJob() {
+        int x = left + 10;
+        this.addRenderableWidget(CycleButton.<NpcJob>builder(NpcJob::label)
+                .withValues(Arrays.asList(NpcJob.values()))
+                .withInitialValue(edit.job)
+                .create(x, top + 44, 220, 20, Component.literal("Aufgabe"), (b, v) -> {
+                    edit.job = v;
+                    rebuildWidgets();
+                }));
+        this.addRenderableWidget(CycleButton.<Boolean>builder(v -> Component.literal(v ? "Rennen" : "Gehen"))
+                .withValues(List.of(false, true)).withInitialValue(edit.sprint)
+                .create(x + 226, top + 44, 86, 20, Component.literal("Tempo"), (b, v) -> edit.sprint = v));
+
+        int row = top + 100;
+        if (edit.job.usesRadius()) {
+            this.addRenderableWidget(numberBox(x + 92, row, edit.radius, 2, 64, v -> edit.radius = v));
+        }
+        if (edit.job == NpcJob.MINER) {
+            this.addRenderableWidget(numberBox(x + 252, row, edit.mineY, -60, 250, v -> edit.mineY = v));
+        }
+        row += 24;
+        if (edit.job == NpcJob.PATROL) {
+            this.addRenderableWidget(Button.builder(Component.literal("Pfad bearbeiten"), b -> {
+                save(false);
+                action(NpcActionPacket.PATH_EDIT);
+                saved = true;
+                this.onClose();
+            }).bounds(x, row, 100, 20).tooltip(Tooltip.create(Component.literal("Schließt den Editor. Dann mit dem Werkzeug Rechtsklick auf Blöcke = Wegpunkte setzen."))).build());
+            this.addRenderableWidget(Button.builder(Component.literal("Pfad löschen"), b -> {
+                edit.path.points.clear();
+                action(NpcActionPacket.PATH_CLEAR);
+            }).bounds(x + 104, row, 80, 20).build());
+            this.addRenderableWidget(CycleButton.<NpcPath.Mode>builder(m -> Component.literal(m.title))
+                    .withValues(Arrays.asList(NpcPath.Mode.values())).withInitialValue(edit.path.mode)
+                    .create(x + 188, row, 124, 20, Component.literal("Modus"), (b, v) -> edit.path.mode = v));
+            row += 24;
+            this.addRenderableWidget(numberBox(x + 120, row, edit.path.waitSeconds, 0, 600, v -> edit.path.waitSeconds = v));
+            row += 24;
+        } else {
+            if (edit.job.isWorker() || edit.job == NpcJob.GUARD) {
+                this.addRenderableWidget(Button.builder(Component.literal("Fortschritt zurücksetzen"), b -> action(NpcActionPacket.RESET_JOB))
+                        .bounds(x, row, 150, 20).build());
+            }
+            row += 24;
+        }
+        this.addRenderableWidget(Button.builder(Component.literal("Heimat = NPC-Position"), b -> action(NpcActionPacket.HOME_HERE))
+                .bounds(x, row, 150, 20).tooltip(Tooltip.create(Component.literal("Der NPC arbeitet/steht an seiner Heimat. Bergleute graben dort ihren Eingang."))).build());
+        this.addRenderableWidget(Button.builder(Component.literal("Heimat = meine Position"), b -> action(NpcActionPacket.HOME_AT_PLAYER))
+                .bounds(x + 154, row, 158, 20).build());
+    }
+
+    // ------------------------------------------------------------------ Dialog
+
+    private void initDialog() {
+        int x = left + 10;
+        Dialog d = edit.dialog;
+        if (d.pages.isEmpty()) d.pages.add(new Dialog.Page());
+        page = Math.max(0, Math.min(page, d.pages.size() - 1));
+        Dialog.Page p = d.pages.get(page);
+
+        EditBox greet = new EditBox(this.font, x, top + 54, 310, 16, Component.literal("Begrüßung"));
+        greet.setMaxLength(NpcSettings.MAX_GREETING);
+        greet.setValue(edit.greeting);
+        greet.setHint(Component.literal("z.B. Hallo {player}! Rechtsklick mich an."));
+        greet.setResponder(v -> edit.greeting = v);
+        this.addRenderableWidget(greet);
+
+        int ny = top + 74;
+        this.addRenderableWidget(Button.builder(Component.literal("<"), b -> {
+            page = Math.max(0, page - 1);
+            rebuildWidgets();
+        }).bounds(x + 100, ny, 20, 18).build()).active = page > 0;
+        this.addRenderableWidget(Button.builder(Component.literal(">"), b -> {
+            page = Math.min(d.pages.size() - 1, page + 1);
+            rebuildWidgets();
+        }).bounds(x + 124, ny, 20, 18).build()).active = page < d.pages.size() - 1;
+        this.addRenderableWidget(Button.builder(Component.literal("+ Seite"), b -> {
+            if (d.pages.size() < Dialog.MAX_PAGES) {
+                d.pages.add(page + 1, new Dialog.Page());
+                page++;
+                rebuildWidgets();
+            }
+        }).bounds(x + 156, ny, 70, 18).build());
+        this.addRenderableWidget(Button.builder(Component.literal("- Seite"), b -> {
+            d.pages.remove(page);
+            fixTargetsAfterRemove(d, page);
+            if (d.pages.isEmpty()) d.pages.add(new Dialog.Page());
+            page = Math.max(0, page - 1);
+            rebuildWidgets();
+        }).bounds(x + 230, ny, 70, 18).build());
+
+        MultiLineEditBox text = new MultiLineEditBox(this.font, x, top + 96, 310, 40, Component.literal("Was der NPC sagt ..."), Component.literal("Text"));
+        text.setCharacterLimit(Dialog.MAX_TEXT);
+        text.setValue(p.text);
+        text.setValueListener(v -> p.text = v);
+        this.addRenderableWidget(text);
+
+        while (p.options.size() < Dialog.MAX_OPTIONS) p.options.add(new Dialog.Option());
+        List<Integer> targets = new ArrayList<>();
+        targets.add(Dialog.TARGET_NEXT);
+        targets.add(Dialog.TARGET_END);
+        for (int i = 0; i < d.pages.size(); i++) targets.add(i);
+        boolean cmds = info.getBoolean("Commands");
+        for (int i = 0; i < Dialog.MAX_OPTIONS; i++) {
+            Dialog.Option o = p.options.get(i);
+            int y = top + 140 + i * 22;
+            EditBox label = new EditBox(this.font, x, y, 112, 18, Component.literal("Antwort"));
+            label.setMaxLength(Dialog.MAX_LABEL);
+            label.setValue(o.label);
+            label.setHint(Component.literal("Antwort " + (i + 1)));
+            label.setResponder(v -> o.label = v);
+            this.addRenderableWidget(label);
+            if (!targets.contains(o.target)) o.target = Dialog.TARGET_NEXT;
+            this.addRenderableWidget(CycleButton.<Integer>builder(NpcEditorScreen::targetLabel)
+                    .withValues(targets).withInitialValue(o.target).displayOnlyValue()
+                    .create(x + 116, y - 1, 84, 20, Component.literal("Ziel"), (b, v) -> o.target = v));
+            EditBox cmd = new EditBox(this.font, x + 204, y, 106, 18, Component.literal("Befehl"));
+            cmd.setMaxLength(Dialog.MAX_COMMAND);
+            cmd.setValue(o.command);
+            cmd.setHint(Component.literal(cmds ? "/Befehl (optional)" : "Befehle: nur OP"));
+            cmd.setResponder(v -> o.command = v);
+            cmd.setEditable(cmds);
+            cmd.setTooltip(Tooltip.create(Component.literal("Wird ausgeführt, wenn der Spieler diese Antwort wählt. {player} = Spielername. Beispiel: /give {player} diamond 1")));
+            this.addRenderableWidget(cmd);
+        }
+    }
+
+    private static Component targetLabel(Integer t) {
+        if (t == Dialog.TARGET_NEXT) return Component.literal("→ Weiter");
+        if (t == Dialog.TARGET_END) return Component.literal("→ Ende");
+        return Component.literal("→ Seite " + (t + 1));
+    }
+
+    private static void fixTargetsAfterRemove(Dialog d, int removed) {
+        for (Dialog.Page p : d.pages) {
+            for (Dialog.Option o : p.options) {
+                if (o.target == removed) o.target = Dialog.TARGET_NEXT;
+                else if (o.target > removed) o.target--;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ Helfer
+
+    private CycleButton<Boolean> toggle(int x, int y, String label, boolean value, java.util.function.Consumer<Boolean> set) {
+        return CycleButton.onOffBuilder(value).create(x, y, 104, 20, Component.literal(label), (b, v) -> set.accept(v));
+    }
+
+    private EditBox numberBox(int x, int y, int value, int min, int max, java.util.function.IntConsumer set) {
+        EditBox box = new EditBox(this.font, x, y, 46, 18, Component.empty());
+        box.setMaxLength(5);
+        box.setValue(Integer.toString(value));
+        box.setFilter(s -> s.matches("-?\\d{0,4}"));
+        box.setResponder(v -> {
+            try {
+                set.accept(Math.max(min, Math.min(max, Integer.parseInt(v))));
+            } catch (NumberFormatException ignored) {
+            }
+        });
+        return box;
+    }
+
+    private static String trimFloat(float f) {
+        return f == (int) f ? Integer.toString((int) f) : Float.toString(f);
+    }
+
+    private void action(int action) {
+        NpcNetwork.sendToServer(new NpcActionPacket(npc.getId(), action));
+    }
+
+    private void save(boolean close) {
+        // Leere Dialogseiten am Ende weglassen
+        List<Dialog.Page> pages = edit.dialog.pages;
+        while (!pages.isEmpty() && pages.get(pages.size() - 1).text.isBlank() && pages.size() > 1) pages.remove(pages.size() - 1);
+        edit.clamp();
+        NpcNetwork.sendToServer(new SaveNpcPacket(npc.getId(), edit.save()));
+        saved = true;
+        if (close) this.onClose();
+    }
+
+    @Override
+    public void onClose() {
+        if (!saved) npc.previewSkin(originalSkin, originalModel);
+        super.onClose();
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        // Live-Vorschau des Skins (verzoegert, damit nicht jeder Tastendruck einen Download startet)
+        if (tab == 1 && !edit.skin.equals(lastPreviewSkin) && npc.tickCount % 20 == 0) preview();
+        if (!npc.isAlive()) this.onClose();
+    }
+
+    // ------------------------------------------------------------------ Zeichnen
+
+    @Override
+    public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        this.renderBackground(g);
+        g.fill(left, top, left + W, top + H, 0xF0101018);
+        g.renderOutline(left, top, W, H, 0xFF5A5A70);
+        g.drawCenteredString(this.font, Component.literal("NPC bearbeiten: ").append(npc.getDisplayName()), left + W / 2, top + 6, 0xFFFFFF);
+        int x = left + 10;
+        switch (tab) {
+            case 0 -> renderGeneral(g, x, mouseX, mouseY);
+            case 1 -> renderSkin(g, x, mouseX, mouseY);
+            case 2 -> renderJob(g, x);
+            default -> renderDialog(g, x);
+        }
+        super.render(g, mouseX, mouseY, partialTick);
+    }
+
+    private void renderPreview(GuiGraphics g, int mouseX, int mouseY) {
+        int px = left + 278;
+        int py = top + 196;
+        g.fill(left + 234, top + 44, left + 322, top + 206, 0x60000000);
+        NpcRenderer.guiPreview = true;
+        try {
+            InventoryScreen.renderEntityInInventoryFollowsMouse(g, px, py, 66, px - mouseX, py - 100 - mouseY, npc);
+        } finally {
+            NpcRenderer.guiPreview = false;
+        }
+    }
+
+    private void renderGeneral(GuiGraphics g, int x, int mouseX, int mouseY) {
+        g.drawString(this.font, "Name", x, top + 46, 0xA0A0A0);
+        g.drawString(this.font, "Farbe (HTML)", x + 148, top + 46, 0xA0A0A0);
+        int c = NpcSettings.parseColor(edit.nameColor);
+        g.fill(x + 213, top + 57, x + 222, top + 73, 0xFF000000 | c);
+        g.drawString(this.font, "Leben", x + 128, top + 184, 0xA0A0A0);
+        g.drawString(this.font, "Besitzer: " + info.getString("Owner") + " · Leben: " + Math.round(npc.getHealth()) + "/" + Math.round(npc.getMaxHealth()),
+                x, top + 206, 0x808080);
+        renderPreview(g, mouseX, mouseY);
+    }
+
+    private void renderSkin(GuiGraphics g, int x, int mouseX, int mouseY) {
+        g.drawString(this.font, "Skin: Spielername, Bild-Link, HTML-Code oder file:name.png", x, top + 46, 0xA0A0A0);
+        SkinSource.Parsed parsed = SkinSource.parse(edit.skin);
+        int y = top + 132;
+        g.drawString(this.font, SkinSource.describe(parsed), x, y, parsed.kind() == SkinSource.Kind.INVALID ? 0xFF5555 : 0xC0C0C0);
+        NpcSkins.Entry e = edit.skin.isBlank() ? null : NpcSkins.entry(edit.skin);
+        if (e != null) {
+            String s = switch (e.state) {
+                case LOADING -> "Lädt ...";
+                case READY -> "✔ " + e.info;
+                case FAILED -> "✘ " + e.error;
+            };
+            int col = e.state == NpcSkins.State.FAILED ? 0xFF5555 : e.state == NpcSkins.State.READY ? 0x55FF55 : 0xFFFF55;
+            g.drawWordWrap(this.font, Component.literal(s), x, y + 12, 220, col);
+        }
+        g.drawWordWrap(this.font, Component.literal("Beispiele: Notch · https://i.imgur.com/abc.png · <img src=\"https://.../skin.png\"> · data:image/png;base64,... · file:ritter.png")
+                .withStyle(ChatFormatting.DARK_GRAY), x, top + 166, 220, 0x707070);
+        renderPreview(g, mouseX, mouseY);
+    }
+
+    private void renderJob(GuiGraphics g, int x) {
+        g.drawWordWrap(this.font, Component.literal(edit.job.description()), x, top + 68, 310, 0xA0A0A0);
+        int row = top + 100;
+        if (edit.job.usesRadius()) g.drawString(this.font, "Arbeitsradius:", x, row + 5, 0xC0C0C0);
+        if (edit.job == NpcJob.MINER) g.drawString(this.font, "Ziel-Höhe (Y):", x + 170, row + 5, 0xC0C0C0);
+        if (edit.job == NpcJob.PATROL) {
+            row += 48;
+            g.drawString(this.font, "Wartezeit (Sek.):", x, row + 5, 0xC0C0C0);
+            g.drawString(this.font, edit.path.points.size() + " Wegpunkte", x + 178, row + 5, edit.path.points.isEmpty() ? 0xFF7777 : 0x77FF77);
+        }
+        BlockPos home = BlockPos.of(info.getLong("Home"));
+        String status = npc.getStatus();
+        g.drawString(this.font, this.font.plainSubstrByWidth("Heimat: " + home.toShortString() + (status.isBlank() ? "" : " · Status: " + status), 312), x, top + 198, 0x8080FF);
+        String progress = info.getString("Progress");
+        if (!progress.isBlank()) g.drawString(this.font, this.font.plainSubstrByWidth(progress, 312), x, top + 209, 0x8080FF);
+    }
+
+    private void renderDialog(GuiGraphics g, int x) {
+        g.drawString(this.font, "Begrüßung (wenn ein Spieler näher kommt):", x, top + 44, 0xA0A0A0);
+        g.drawString(this.font, "Seite " + (page + 1) + " / " + edit.dialog.pages.size(), x, top + 79, 0xFFFFFF);
+        g.drawString(this.font, "{player} = Spielername · leere Antworten = Weiter/Tschüss", x, top + H - 36, 0x707070);
+    }
+}

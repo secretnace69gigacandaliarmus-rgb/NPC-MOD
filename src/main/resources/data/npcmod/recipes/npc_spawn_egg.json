@@ -1,0 +1,11 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    { "item": "minecraft:egg" },
+    { "item": "minecraft:emerald" },
+    { "item": "minecraft:leather" },
+    { "item": "minecraft:bread" }
+  ],
+  "result": { "item": "npcmod:npc_spawn_egg" }
+}

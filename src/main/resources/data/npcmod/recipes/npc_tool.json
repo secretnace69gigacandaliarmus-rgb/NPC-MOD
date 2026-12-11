@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    "  E",
+    " S ",
+    "S  "
+  ],
+  "key": {
+    "E": { "item": "minecraft:emerald" },
+    "S": { "item": "minecraft:stick" }
+  },
+  "result": { "item": "npcmod:npc_tool" }
+}

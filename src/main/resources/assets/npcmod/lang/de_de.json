@@ -1,0 +1,7 @@
+{
+  "entity.npcmod.npc": "NPC",
+  "item.npcmod.npc_spawn_egg": "NPC-Spawn-Ei",
+  "item.npcmod.npc_tool": "NPC-Werkzeug",
+  "itemGroup.npcmod": "NPC-Mod",
+  "container.npcmod.npc_inventory": "NPC-Inventar"
+}

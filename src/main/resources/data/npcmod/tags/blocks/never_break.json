@@ -1,0 +1,14 @@
+{
+  "replace": false,
+  "values": [
+    "minecraft:bedrock",
+    "minecraft:spawner",
+    "minecraft:end_portal_frame",
+    "minecraft:end_portal",
+    "minecraft:nether_portal",
+    "minecraft:reinforced_deepslate",
+    "minecraft:crying_obsidian",
+    "minecraft:respawn_anchor",
+    "minecraft:beacon"
+  ]
+}
