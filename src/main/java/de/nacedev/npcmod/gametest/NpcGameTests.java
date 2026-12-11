@@ -262,6 +262,8 @@ public final class NpcGameTests {
     @GameTest(template = "flat", timeoutTicks = 1000, batch = "farmer")
     public static void farmerHarvests(GameTestHelper helper) {
         helper.setBlock(new BlockPos(8, 2, 11), Blocks.WATER);
+        // Pflanzen brauchen Licht (in der Testwelt gibt es nicht immer Himmelslicht)
+        for (int x = 5; x <= 11; x += 2) helper.setBlock(new BlockPos(x, 6, 9), Blocks.LIGHT);
         for (int x = 6; x <= 10; x++) {
             helper.setBlock(new BlockPos(x, 2, 9), Blocks.FARMLAND.defaultBlockState().setValue(FarmBlock.MOISTURE, 7));
             helper.setBlock(new BlockPos(x, 3, 9), ((CropBlock) Blocks.WHEAT).getStateForAge(7));

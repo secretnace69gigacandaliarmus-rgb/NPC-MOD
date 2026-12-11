@@ -111,6 +111,11 @@ public class NpcEditorScreen extends Screen {
         }).bounds(left + 268, y, 54, 20).build());
     }
 
+    /** Fuer den automatischen Client-Test. */
+    public void debugSelectTab(int t) {
+        switchTab(t);
+    }
+
     private void switchTab(int t) {
         tab = t;
         lastTab = t;

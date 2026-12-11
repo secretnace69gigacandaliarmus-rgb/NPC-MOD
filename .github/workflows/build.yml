@@ -43,6 +43,22 @@ jobs:
           ./gradlew runGameTestServer --no-daemon 2>&1 | tee gametest.log
           exit ${PIPESTATUS[0]}
 
+      - name: Client-Test mit Bildschirmfotos (echtes Minecraft, Software-Grafik)
+        id: clienttest
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          NPC_CLIENT_TEST: "1"
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb libgl1-mesa-dri libglx-mesa0 > /dev/null
+          mkdir -p run/saves
+          rm -rf run/saves/testwelt
+          if [ -d run/world ]; then cp -r run/world run/saves/testwelt; fi
+          printf 'onboardAccessibility:false\nnarrator:0\ntutorialStep:none\njoinedFirstServer:true\nskipMultiplayerWarning:true\npauseOnLostFocus:false\nrenderDistance:6\nsimulationDistance:6\nguiScale:2\nsoundCategory_master:0.0\nfov:0.25\n' > run/options.txt
+          xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew runClient --no-daemon 2>&1 | tee client.log
+          ls -la run/npc-screens || true
+
       - name: Test-Ergebnisse
         if: always()
         run: |
@@ -62,7 +78,9 @@ jobs:
           for id in $(gh api "repos/${{ github.repository }}/releases?per_page=100" --jq '.[] | select(.draft and .name=="ci-logs") | .id'); do
             gh api -X DELETE "repos/${{ github.repository }}/releases/$id"
           done
-          gh release create "ci-logs-${{ github.run_number }}" --draft --title "ci-logs" --notes "Interne Build-Protokolle (Entwurf) fuer ${{ github.sha }}" build.log gametest.log
+          touch client.log
+          SHOTS=$(ls run/npc-screens/*.png 2>/dev/null || true)
+          gh release create "ci-logs-${{ github.run_number }}" --draft --title "ci-logs" --notes "Interne Build-Protokolle (Entwurf) fuer ${{ github.sha }}" build.log gametest.log client.log $SHOTS
           exit 0
 
       - name: Version lesen

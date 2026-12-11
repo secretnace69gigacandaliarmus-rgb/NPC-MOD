@@ -36,6 +36,11 @@ minecraft {
 
         client {
             property 'forge.enabledGameTestNamespaces', mod_id
+            // Automatischer Client-Test mit Bildschirmfotos (nur auf GitHub, siehe build.yml)
+            if (System.getenv('NPC_CLIENT_TEST')) {
+                property 'npcmod.clientTest', 'true'
+                args '--quickPlaySingleplayer', 'testwelt', '--width', '1280', '--height', '720'
+            }
         }
 
         server {
