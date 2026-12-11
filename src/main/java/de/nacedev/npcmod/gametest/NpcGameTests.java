@@ -65,6 +65,7 @@ public final class NpcGameTests {
 
     private static NpcEntity npc(GameTestHelper helper, BlockPos rel, NpcJob job, float yaw) {
         keepLoaded(helper);
+        removeLeftovers(helper);
         NpcEntity npc = helper.spawn(ModEntities.NPC.get(), rel);
         npc.setYRot(yaw);
         npc.setYHeadRot(yaw);
@@ -74,6 +75,21 @@ public final class NpcGameTests {
         npc.settings.job = job;
         npc.applySettings(true);
         return npc;
+    }
+
+    /**
+     * NPCs aus frueheren (fehlgeschlagenen) Tests leben sonst weiter, laufen durch andere Testflaechen und stoeren dort.
+     * Vor jedem Test werden sie deshalb entfernt.
+     */
+    private static void removeLeftovers(GameTestHelper helper) {
+        BlockPos origin = helper.absolutePos(BlockPos.ZERO);
+        for (ServerLevel level : helper.getLevel().getServer().getAllLevels()) {
+            for (Entity e : level.getAllEntities()) {
+                if (!(e instanceof NpcEntity n) || n.tickCount < 100) continue;
+                if (level == helper.getLevel() && n.blockPosition().distSqr(origin) < 48 * 48) continue;
+                n.discard();
+            }
+        }
     }
 
     private static String info(GameTestHelper helper, NpcEntity npc) {

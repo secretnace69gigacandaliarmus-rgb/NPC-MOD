@@ -356,7 +356,14 @@ public final class SocialMind {
         SocialMind om = SocialWorld.mind(other);
         float compat = om != null ? traits.compatibility(om.traits) : 0.6F;
         float d = 2.0F + (compat - 0.55F) * 14.0F + traits.sociability * 2.0F;
-        r.change(d, (1.5F + 1.5F * traits.kindness) * xp.trustFactor);
+        float trustGain = (1.5F + 1.5F * traits.kindness) * xp.trustFactor;
+        UUID oid = other.getUUID();
+        if (remembers(Memory.Kind.STOLE_FROM_ME, oid, DAY) || remembers(Memory.Kind.BETRAYED_ME, oid, DAY) || remembers(Memory.Kind.KILLED_ME, oid, DAY)) {
+            // Nach Diebstahl, Verrat oder Mord hilft kein nettes Geplauder
+            d = Math.min(d, 0.5F);
+            trustGain = 0.0F;
+        }
+        r.change(d, trustGain);
         r.talks++;
         r.lastTalk = now();
         socialNeed = Math.max(0.0F, socialNeed - 0.5F);
