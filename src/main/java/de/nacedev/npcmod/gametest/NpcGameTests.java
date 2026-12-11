@@ -30,6 +30,7 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
@@ -330,6 +331,16 @@ public final class NpcGameTests {
         int fallen = helper.absolutePos(new BlockPos(0, 10, 0)).getY();
         helper.onEachTick(() -> {
             if (npc.isAlive() && npc.getY() < fallen) helper.fail("In die Schlucht gefallen" + info(helper, npc));
+            for (int x = 0; x < 16; x++) {
+                for (int z = 7; z <= 8; z++) {
+                    for (int y = 5; y <= 19; y++) {
+                        BlockState st = helper.getBlockState(new BlockPos(x, y, z));
+                        if (!st.isAir()) {
+                            helper.fail("In der Schlucht steht " + st.getBlock().getDescriptionId() + " bei " + x + ", " + y + ", " + z + info(helper, npc));
+                        }
+                    }
+                }
+            }
         });
         helper.succeedWhen(() -> {
             noErrors(helper, npc);
@@ -337,15 +348,6 @@ public final class NpcGameTests {
             helper.assertTrue(job != null && job.tunneler().started(), "Bergbau nicht gestartet" + info(helper, npc));
             helper.assertTrue(job.tunneler().cursor.getY() <= targetY && job.tunneler().dug >= 10, "Noch nicht tief genug" + info(helper, npc));
             helper.assertTrue(npc.getHealth() >= npc.getMaxHealth() - 1.0F, "NPC hat sich verletzt" + info(helper, npc));
-            for (int x = 0; x < 16; x++) {
-                for (int z = 7; z <= 8; z++) {
-                    for (int y = 5; y <= 19; y++) {
-                        if (!helper.getBlockState(new BlockPos(x, y, z)).isAir()) {
-                            helper.fail("In die Schlucht gebaut bei " + x + ", " + y + ", " + z + info(helper, npc));
-                        }
-                    }
-                }
-            }
             NpcMod.LOGGER.info("[NpcTest] Bergmann ist der Schlucht ausgewichen{}", info(helper, npc));
             cleanup(npc);
         });
@@ -514,6 +516,7 @@ public final class NpcGameTests {
         npc.settings.chat = false;
         npc.applySettings(false);
         ironGear(npc);
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
         npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
         npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
         npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));

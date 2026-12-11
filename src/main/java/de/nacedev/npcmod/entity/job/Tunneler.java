@@ -358,6 +358,8 @@ public final class Tunneler {
         if (mode == MODE_STAIRS) {
             dir = dir.getClockWise();
             mainDir = dir;
+            // Seitenrichtung fuer die spaeteren Querstollen bleibt quer zur Hauptrichtung
+            if (shiftDir.getAxis() == mainDir.getAxis()) shiftDir = mainDir.getClockWise();
         } else if (mode == MODE_MAIN) {
             startShift();
         } else {

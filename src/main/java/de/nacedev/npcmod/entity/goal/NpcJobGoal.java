@@ -16,7 +16,8 @@ public class NpcJobGoal extends Goal {
 
     public NpcJobGoal(NpcEntity npc) {
         this.npc = npc;
-        this.setFlags(EnumSet.of(Flag.MOVE, Flag.JUMP));
+        // Nur MOVE: so darf der Schwimm-Goal im Wasser parallel laufen, ohne die Aufgabe zu unterbrechen
+        this.setFlags(EnumSet.of(Flag.MOVE));
     }
 
     private boolean allowed() {
