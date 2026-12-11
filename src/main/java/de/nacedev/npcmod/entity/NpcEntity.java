@@ -646,6 +646,9 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         return this.level().containsAnyLiquid(probe) && !this.level().getBlockStates(probe).anyMatch(s -> s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA));
     }
 
+    /** Warum die Aufgabe zuletzt unterbrochen wurde (nur fuer Fehlersuche). */
+    public String lastPauseReason = "";
+
     /** NPCs zertrampeln keine Felder (sonst macht der Bauer seine eigene Ernte kaputt). */
     @Override
     public boolean canTrample(net.minecraft.world.level.block.state.BlockState state, BlockPos pos, float fallDistance) {

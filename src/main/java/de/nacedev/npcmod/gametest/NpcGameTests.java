@@ -473,6 +473,22 @@ public final class NpcGameTests {
         });
     }
 
+    // Zusaetzliche Durchlaeufe (optional), um seltene Stoerungen sichtbar zu machen
+    @GameTest(template = "flat", timeoutTicks = 2400, batch = "aroundwall2", required = false)
+    public static void playerModeWalksAroundWallToTree2(GameTestHelper helper) {
+        playerModeWalksAroundWallToTree(helper);
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 2400, batch = "aroundwall3", required = false)
+    public static void playerModeWalksAroundWallToTree3(GameTestHelper helper) {
+        playerModeWalksAroundWallToTree(helper);
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 3000, batch = "housesite2", required = false)
+    public static void playerModeFindsSiteAndBuildsHouse2(GameTestHelper helper) {
+        playerModeFindsSiteAndBuildsHouse(helper);
+    }
+
     @GameTest(template = "flat", timeoutTicks = 2400, batch = "aroundwall")
     public static void playerModeWalksAroundWallToTree(GameTestHelper helper) {
         helper.getLevel().setDayTime(1000);

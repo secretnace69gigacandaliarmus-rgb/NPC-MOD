@@ -226,6 +226,11 @@ final class PlayerSteps {
             job.mine.interrupt();
         }
 
+        @Override
+        public void interrupted() {
+            job.mine.interrupt();
+        }
+
         /** Endete der Versuch blockiert, ohne einen einzigen Schritt weiterzukommen? */
         boolean blockedWithoutProgress() {
             return blocked && job.mine.dug == dugAtStart;

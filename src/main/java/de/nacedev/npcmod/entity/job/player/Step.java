@@ -11,6 +11,13 @@ interface Step {
     default void abort() {
     }
 
+    /**
+     * Kurz unterbrochen (Kampf, Gespraech): der Schritt wird danach fortgesetzt.
+     * Laufende Arbeit am Block wird ohnehin zurueckgesetzt.
+     */
+    default void interrupted() {
+    }
+
     String name();
 
     /** Kurzer Zustand fuer Fehlersuche (Tests). */

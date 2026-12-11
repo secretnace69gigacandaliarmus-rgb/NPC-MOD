@@ -80,6 +80,8 @@ public class PlayerJob extends Job {
     int mineRestarts;
     private int mineBlockedStreak;
     final Set<String> milestones = new HashSet<>();
+    /** Seit wann der aktuelle Schritt unterbrochen ist (0 = nicht unterbrochen). */
+    private long pausedAt;
     /** Die letzten Schritte (nur fuer Fehlersuche). */
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     final Tunneler mine;
@@ -378,6 +380,14 @@ public class PlayerJob extends Job {
 
     @Override
     public void tick() {
+        if (pausedAt != 0L) {
+            long away = level().getGameTime() - pausedAt;
+            pausedAt = 0L;
+            if (current != null && (away < 0L || away > 600L)) {
+                current.abort();
+                current = null;
+            }
+        }
         chatter();
         if (npc.isSleeping()) {
             if (!level().isNight()) {
@@ -801,14 +811,18 @@ public class PlayerJob extends Job {
 
     // ------------------------------------------------------------------ Verwaltung
 
+    /**
+     * Kampf oder Gespraech unterbricht nur kurz: wie ein Spieler macht der NPC danach mit dem weiter,
+     * was er gerade getan hat. Erst nach laengerer Pause wird neu ueberlegt.
+     */
     @Override
     public void pause() {
         super.pause();
         if (current != null) {
-            remember(current.name() + " unterbrochen");
-            current.abort();
+            remember(current.name() + " unterbrochen (" + npc.lastPauseReason + ")");
+            current.interrupted();
+            if (pausedAt == 0L) pausedAt = level().getGameTime();
         }
-        current = null;
         collector.reset();
     }
 
