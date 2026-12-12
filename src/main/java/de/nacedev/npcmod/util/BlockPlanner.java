@@ -28,6 +28,18 @@ import java.util.PriorityQueue;
  * Findet sie keinen Weg, obwohl alles abgesucht ist, weiss der NPC sofort: dort komme ich nicht hin.
  */
 public final class BlockPlanner {
+    /** Ist ueber dieser Stelle (ab Kopfhoehe) 'h' Bloecke lang nichts, was den Weg nach oben versperrt? */
+    public static boolean openAbove(ServerLevel level, BlockPos feet, int h) {
+        BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+        for (int dy = 2; dy <= h; dy++) {
+            p.set(feet.getX(), feet.getY() + dy, feet.getZ());
+            if (p.getY() >= level.getMaxBuildHeight()) return true;
+            net.minecraft.world.level.block.state.BlockState st = level.getBlockState(p);
+            if (st.blocksMotion() && !st.is(net.minecraft.tags.BlockTags.LEAVES)) return false;
+        }
+        return true;
+    }
+
     public enum Kind { WALK, UP, DOWN, PILLAR, DIG_DOWN, SWIM }
 
     /** Ein Schritt: wohin (Fuesse), was vorher abgebaut und was gesetzt werden muss. */
@@ -84,7 +96,8 @@ public final class BlockPlanner {
         static Goal sky(ServerLevel level, BlockPos from) {
             return new Goal() {
                 public boolean reached(int x, int y, int z) {
-                    return level.canSeeSky(new BlockPos(x, y + 1, z));
+                    BlockPos p = new BlockPos(x, y, z);
+                    return level.canSeeSky(p.above()) || openAbove(level, p, 24);
                 }
 
                 public double estimate(int x, int y, int z) {

@@ -231,7 +231,8 @@ final class Thinking {
         if (unreachable) return Diagnosis.UNREACHABLE;
         if (loop) return Diagnosis.SKILL_LOOP;
         if (job.pickTier() < 0 && (current instanceof PlayerSteps.Mine || job.skillNow() == Skill.STONE)) return Diagnosis.NO_TOOL;
-        boolean sky = level.canSeeSky(feet.above());
+        // Freier Himmel = nichts Festes ueber dem Kopf (die Himmels-Pruefung allein irrt sich unter hohen Ueberhaengen)
+        boolean sky = level.canSeeSky(feet.above()) || BlockPlanner.openAbove(level, feet, 24);
         int exits = 0;
         for (Direction d : Direction.Plane.HORIZONTAL) {
             BlockPos n = feet.relative(d);

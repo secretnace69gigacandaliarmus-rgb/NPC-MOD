@@ -352,6 +352,13 @@ public class PlayerJob extends Job {
             if (!level().hasChunk(x >> 4, z >> 4)) continue;
             int y = level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             BlockPos p = new BlockPos(x, y, z);
+            // Steht er schon unter freiem Himmel und liegt die "Oberflaeche" dort viel hoeher (Ueberhang, Bauwerk, Baumkrone),
+            // lieber auf seiner Hoehe bleiben statt hochzubauen
+            if (y > npc.getBlockY() + 8 && de.nacedev.npcmod.util.BlockPlanner.openAbove(level(), npc.blockPosition(), 24)) {
+                BlockPos g = CivSteps.FreeBuild.groundAt(level(), x, z, npc.getBlockY());
+                if (g == null) continue;
+                p = g;
+            }
             if (!level().getBlockState(p.below()).getFluidState().isEmpty()) continue;
             return p;
         }
@@ -616,6 +623,8 @@ public class PlayerJob extends Job {
     /** Stil-Vorlieben beim freien Bauen (gelernt: was hat Spass gemacht und gut ausgesehen?). */
     final float[] style = new float[4];
     int lastFreeBuildKind = -1;
+    /** Wie viele Bloecke er schon nach eigenen Ideen gesetzt hat. */
+    public int freeBuildBlocks;
     /** Warum zuletzt nichts Eigenes gebaut wurde (Fehlersuche). */
     public String freeBuildWhy = "";
     final List<BlockPos> freeBuilds = new ArrayList<>();

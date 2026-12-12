@@ -117,7 +117,12 @@ final class CivSteps {
             }
             fails = 0;
             index++;
+            onPlaced();
             return RUNNING;
+        }
+
+        /** Ein Block steht. */
+        void onPlaced() {
         }
 
         int placedCount() {
@@ -344,6 +349,11 @@ final class CivSteps {
         }
 
         private boolean finished;
+
+        @Override
+        void onPlaced() {
+            job.freeBuildBlocks++;
+        }
 
         /** Unterbrochen (z.B. beim Nachdenken): was schon steht, zaehlt trotzdem. */
         @Override
