@@ -111,26 +111,30 @@ public final class WorkSearch {
         if (Double.isNaN(heading)) heading = npc.getRandom().nextDouble() * Math.PI * 2.0D;
         for (int i = 0; i < 12; i++) {
             double a = heading + (i == 0 ? 0.0D : (npc.getRandom().nextDouble() - 0.5D) * Math.min(Math.PI * 2.0D, 0.8D + i * 0.5D));
-            int x, z;
             if (limited && i >= 6) {
                 // Begrenzt und am Rand angekommen: irgendwo anders im eigenen Gebiet weitersuchen
                 double rr = npc.settings.radius * Math.sqrt(npc.getRandom().nextDouble());
-                x = h.getX() + (int) (Math.cos(a) * rr);
-                z = h.getZ() + (int) (Math.sin(a) * rr);
-            } else {
-                int d = ROAM_SCAN + 8;
-                x = me.getX() + (int) (Math.cos(a) * d);
-                z = me.getZ() + (int) (Math.sin(a) * d);
+                BlockPos p = spot(level, h.getX() + (int) (Math.cos(a) * rr), h.getZ() + (int) (Math.sin(a) * rr), me, limited);
+                if (p != null) return p;
+                continue;
             }
-            BlockPos flat = new BlockPos(x, me.getY(), z);
-            if (limited && npc.outsideWorkArea(flat, 0.0D)) continue;
-            if (!level.hasChunk(x >> 4, z >> 4)) continue;
-            int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
-            BlockPos p = new BlockPos(x, y, z);
-            if (!level.getFluidState(p.below()).isEmpty()) continue;
-            heading = Math.atan2(z - me.getZ(), x - me.getX());
-            return p;
+            // Gleich hinter den abgesuchten Kreis; ist es dort (noch) nicht geladen, etwas naeher
+            for (int d : new int[]{ROAM_SCAN + 8, ROAM_SCAN / 2 + 4, 12}) {
+                BlockPos p = spot(level, me.getX() + (int) (Math.cos(a) * d), me.getZ() + (int) (Math.sin(a) * d), me, limited);
+                if (p != null) return p;
+            }
         }
         return null;
+    }
+
+    @Nullable
+    private BlockPos spot(ServerLevel level, int x, int z, BlockPos me, boolean limited) {
+        if (limited && npc.outsideWorkArea(new BlockPos(x, me.getY(), z), 0.0D)) return null;
+        if (!level.hasChunk(x >> 4, z >> 4)) return null;
+        int y = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+        BlockPos p = new BlockPos(x, y, z);
+        if (!level.getFluidState(p.below()).isEmpty()) return null;
+        heading = Math.atan2(z - me.getZ(), x - me.getX());
+        return p;
     }
 }

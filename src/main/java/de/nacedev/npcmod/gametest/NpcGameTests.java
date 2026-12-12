@@ -444,6 +444,9 @@ public final class NpcGameTests {
         npc.settings.chat = false;
         npc.settings.setUnlimited(true);
         npc.applySettings(false);
+        // Die Umgebung geladen halten (in einer echten Welt laedt der Spieler sie)
+        int ncx = npc.blockPosition().getX() >> 4, ncz = npc.blockPosition().getZ() >> 4;
+        for (int cx = ncx - 3; cx <= ncx + 3; cx++) for (int cz = ncz - 3; cz <= ncz + 3; cz++) helper.getLevel().setChunkForced(cx, cz, true);
         helper.succeedWhen(() -> {
             helper.assertTrue(npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.LumberjackJob lj && lj.search().roams > 0,
                     "Zieht nicht weiter, obwohl in der Nähe keine Bäume sind" + info(helper, npc));
