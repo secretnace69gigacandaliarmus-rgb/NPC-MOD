@@ -5,6 +5,7 @@
 - **Bekannte Erzadern gezielt abbauen** (Eisen, Gold, Diamanten) statt blind Stollen zu graben.
 - **Eigenes Weizenfeld:** anlegen, bewässern, säen, ernten, Brot backen. NPCs zertrampeln keine Felder.
 - **Diamantrüstung** für NPCs mit genug Diamanten.
+- **Arbeitsbereich wählbar:** Im Reiter *Aufgabe* auf **Begrenzt** (2 bis 9.999 Blöcke um die Heimat) oder **Unbegrenzt** stellen. Gilt für Herumlaufen, Wache, Angreifen, Farmen, Holzfäller – und jetzt auch für **Spieler-NPCs**: begrenzt bleiben sie in ihrem Gebiet (holen sich alles dort, kehren zurück, keine Reisen in Nether/End), unbegrenzt gehen sie überall hin. Holzfäller und Bauern ziehen unbegrenzt weiter, wenn in der Nähe nichts mehr zu tun ist.
 
 **Neu in 1.4.0: Über 100× größeres Gehirn, eigene Gedanken und Worte – wie ein Spieler**
 - **Großhirn:** gemeinsames Netz aller Spieler-NPCs mit **4,6 Mio. Werten (≈138× so groß)**. Sieht die Umgebung (11×7×11 Blöcke, 6 Merkmale), sagt die Folgen seiner Tätigkeiten vorher (Überraschung = Neugier-Belohnung) und lernt im Hintergrund aus den Erlebnissen aller NPCs.

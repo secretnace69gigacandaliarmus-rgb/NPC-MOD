@@ -26,7 +26,7 @@ Eigene NPCs für Minecraft 1.20.1 mit Forge: beliebige Skins, Aufgaben, selbst g
   - `data:image/png;base64,...`
   - `file:ritter.png` für eigene Dateien im Ordner `.minecraft/npcskins` (Knopf „Skin-Ordner öffnen“)
   - Modell: automatisch (erkennt schmale Arme), klassisch (Steve) oder schmal (Alex). Alte 64×32-Skins und HD-Skins gehen auch.
-- **Aufgabe:** siehe unten, dazu Arbeitsradius, Tempo (gehen/rennen), Heimat setzen, Fortschritt zurücksetzen.
+- **Aufgabe:** siehe unten, dazu Arbeitsbereich (**Begrenzt** mit 2–9.999 Blöcken um die Heimat oder **Unbegrenzt**), Tempo (gehen/rennen), Heimat setzen, Fortschritt zurücksetzen.
 - **Dialog:** Begrüßung, wenn Spieler näher kommen, und Dialogseiten mit bis zu 3 Antworten. Jede Antwort springt zu einer Seite, beendet das Gespräch oder führt einen Befehl aus (`/give {player} diamond 1`, nur für Operatoren). `{player}` wird durch den Spielernamen ersetzt.
 - Unten: **Speichern**, **Inventar** (Rüstung, Werkzeuge, 27 Plätze), **Kopieren**, **Entfernen**.
 
@@ -35,7 +35,7 @@ Eigene NPCs für Minecraft 1.20.1 mit Forge: beliebige Skins, Aufgaben, selbst g
 | Aufgabe | Was der NPC macht |
 | --- | --- |
 | Stillstehen | Steht an seiner Heimat und schaut Spieler an. |
-| Frei herumlaufen | Läuft im Arbeitsradius herum und öffnet dabei Türen. |
+| Frei herumlaufen | Läuft in seinem Arbeitsbereich herum (unbegrenzt: überall) und öffnet dabei Türen. |
 | Folgen | Folgt seinem Besitzer, kämpft mit ihm und teleportiert sich hinterher, wenn er zu weit weg ist. |
 | Wache | Bewacht seine Heimat und greift Monster an. |
 | Spieler angreifen | Greift Spieler im Überlebensmodus an, mit Bogen auch aus der Ferne. |
@@ -100,6 +100,15 @@ Außerdem fairere Belohnungen: Schaden zählt im Verhältnis zur Lebensenergie d
 **Eigenes Feld:** Neue Tätigkeit „Feld bestellen“: ein 5×5-Weizenfeld neben dem Haus, mit Wasser in der Mitte (wenn er einen Wassereimer hat), Samen aus Gras, ernten, sofort neu säen und Brot backen. Die Hacke stellt er selbst her. So hat er auf Dauer Essen, ohne immer weiter jagen zu müssen. NPCs zertrampeln keine Felder.
 
 **Diamantrüstung:** Wer genug Diamanten hat, rüstet von Eisen auf Diamant auf.
+
+**Arbeitsbereich: begrenzt oder unbegrenzt.** Im Reiter *Aufgabe* stellst du ein, ob ein NPC **begrenzt** (2 bis 9.999 Blöcke um seine Heimat) oder **unbegrenzt** arbeitet:
+
+| Aufgabe | Begrenzt | Unbegrenzt |
+| --- | --- | --- |
+| Spieler-Modus | Bleibt in seinem Gebiet: sucht Holz, Erz, Tiere, Bauplätze und Freunde nur dort, gräbt Stollen nur bis zur Grenze, kehrt zurück, wenn er (z. B. nach einem Kampf) draußen ist. Keine Reisen in Nether oder End. Empfohlen: 48 Blöcke oder mehr. | Geht überall hin, wo es sich lohnt (wie bisher). Standard für Spieler-NPCs. |
+| Farmen, Bäume abbauen | Arbeitet im Umkreis der Heimat; bei mehr als 64 Blöcken zieht er innerhalb seines Gebiets umher. | Ist in der Nähe nichts mehr zu tun, zieht er weiter und sucht sich neue Arbeit. |
+| Frei herumlaufen | Bleibt im Umkreis. | Läuft frei herum. |
+| Wache / Spieler angreifen | Nur Gegner im Umkreis. | Jeder Gegner, den er sieht. |
 
 **Ehrlich gesagt:** Der Simulator ist eine Vereinfachung von Minecraft. Was dort klappt, muss sich in der echten Welt erst bewähren – deshalb lernt das Kampf-Gehirn mit echten Kämpfen weiter. Weizen wächst wie im echten Spiel langsam.
 
@@ -181,6 +190,6 @@ Dann gilt:
 
 ## Automatische Tests
 
-Bei jedem Build startet GitHub einen echten Minecraft-Server und prüft über 50 Abläufe, u. a.: Einstellungen und Größe, Skin-Eingaben (Name, Link, HTML-Code), Dialog mit Befehlen, Chat-Befehle, Türen öffnen, Pfad in Schleife, Holzfäller, Bauer, Bergmann (Treppe + Erze), Bergmann an einer Schlucht, Wache gegen Monster, Wiederauftauchen nach dem Tod und der Spieler-Modus Schritt für Schritt (Holz → Holzspitzhacke → Stein und Ofen → Eisen schmelzen → Hausbau mit eigener Platzsuche → Obsidian aus Lava → Netherportal bauen, anzünden und durchgehen). Dazu kommen Tests fürs Sozialleben: Freundschaft und Bündnisgründung, Feindschaft nach Angriffen (mit Zeugen), Gerüchte, Diebstahl mit Verbannung, Chat mit Spielern und Todesursachen erkennen. Neu in 1.2: Gehen im Spielertempo, Sprint-Springen, Befreien aus einer Grube, das Gehirn lernt gegen seinen Instinkt (und wird richtig gespeichert), Verlieben und Kind (wächst heran), Haus verschönern, Handel auf dem Markt, Enderaugen herstellen und Endportal öffnen. Neu in 1.3: durch eine Wand graben, auf einen Turm hochbauen, eine Brücke über eine Lavagrube bauen und ein unerreichbares Ziel erkennen und darüber nachdenken. Neu in 1.4: Monster greifen Spieler-NPCs an, Antwort erst nach dem Spieler, Hunger wie beim Spieler, Tätigkeiten sperren, freies Bauen, das Kampf-Gehirn lernt selbst (Rückzug vor dem Boss, Angriff gegen Schwache) und gewinnt einen echten Kampf, das Großhirn (über 100×) lernt aus dem, was es sieht, und sagt Folgen vorher, und die Sprachmodell-Anbindung von Anfang bis Ende (mit einem Test-Server, der das Sprachmodell spielt). Neu in 1.5: Training im Kopf (stirbt seltener als ein Draufhauer und gewinnt öfter), Effizienz-Lernen, Erzader gezielt abbauen, Feld anlegen und ernten, Diamantrüstung. Nur wenn alle bestehen, wird ein Release erstellt.
+Bei jedem Build startet GitHub einen echten Minecraft-Server und prüft über 50 Abläufe, u. a.: Einstellungen und Größe, Skin-Eingaben (Name, Link, HTML-Code), Dialog mit Befehlen, Chat-Befehle, Türen öffnen, Pfad in Schleife, Holzfäller, Bauer, Bergmann (Treppe + Erze), Bergmann an einer Schlucht, Wache gegen Monster, Wiederauftauchen nach dem Tod und der Spieler-Modus Schritt für Schritt (Holz → Holzspitzhacke → Stein und Ofen → Eisen schmelzen → Hausbau mit eigener Platzsuche → Obsidian aus Lava → Netherportal bauen, anzünden und durchgehen). Dazu kommen Tests fürs Sozialleben: Freundschaft und Bündnisgründung, Feindschaft nach Angriffen (mit Zeugen), Gerüchte, Diebstahl mit Verbannung, Chat mit Spielern und Todesursachen erkennen. Neu in 1.2: Gehen im Spielertempo, Sprint-Springen, Befreien aus einer Grube, das Gehirn lernt gegen seinen Instinkt (und wird richtig gespeichert), Verlieben und Kind (wächst heran), Haus verschönern, Handel auf dem Markt, Enderaugen herstellen und Endportal öffnen. Neu in 1.3: durch eine Wand graben, auf einen Turm hochbauen, eine Brücke über eine Lavagrube bauen und ein unerreichbares Ziel erkennen und darüber nachdenken. Neu in 1.4: Monster greifen Spieler-NPCs an, Antwort erst nach dem Spieler, Hunger wie beim Spieler, Tätigkeiten sperren, freies Bauen, das Kampf-Gehirn lernt selbst (Rückzug vor dem Boss, Angriff gegen Schwache) und gewinnt einen echten Kampf, das Großhirn (über 100×) lernt aus dem, was es sieht, und sagt Folgen vorher, und die Sprachmodell-Anbindung von Anfang bis Ende (mit einem Test-Server, der das Sprachmodell spielt). Neu in 1.5: Training im Kopf (stirbt seltener als ein Draufhauer und gewinnt öfter), Effizienz-Lernen, Erzader gezielt abbauen, Feld anlegen und ernten, Diamantrüstung, begrenzter/unbegrenzter Arbeitsbereich (Spieler-NPC kehrt in sein Gebiet zurück, Holzfäller zieht unbegrenzt weiter). Nur wenn alle bestehen, wird ein Release erstellt.
 
 Beim manuellen Start des Workflows (Actions → Build → Run workflow) läuft zusätzlich ein echtes Minecraft mit Bildschirmfotos der NPCs, des Editors und des Dialogs (als Artefakt „bildschirmfotos“).
