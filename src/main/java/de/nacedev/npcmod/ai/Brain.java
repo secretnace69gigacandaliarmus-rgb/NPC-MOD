@@ -22,11 +22,30 @@ import java.util.List;
  * </ul>
  */
 public final class Brain {
-    public static final int INPUTS = 40;
-    public static final int HIDDEN = 48;
-    private static final int REPLAY = 800;
+    /** 80 Sinne -> 144 -> 128 Neuronen -> eine Bewertung pro Faehigkeit (gut 33.000 lernbare Werte). */
+    public static final int INPUTS = 80;
+    public static final int[] LAYERS = {INPUTS, 144, 128, Skill.COUNT};
+    private static final int REPLAY = 2000;
     private static final float GAMMA = 0.9F;
-    private static final float LR = 0.008F;
+    private static final float LR = 0.003F;
+
+    /** Woher Belohnungen kommen (fuer die Anzeige). */
+    public enum Kind {
+        PROGRESS("Fortschritt"), WEALTH("Reichtum"), SOCIAL("Freunde & Familie"), TEAM("Team"), CURIOSITY("Neugier"),
+        THINKING("Nachdenken"), SAFETY("Gefahr & Schaden"), FAILURE("Fehlschläge");
+
+        public final String title;
+
+        Kind(String title) {
+            this.title = title;
+        }
+    }
+
+    public final float[] byKind = new float[Kind.values().length];
+
+    /** Gelernte Loesungen fuer Probleme: Wert jeder Loesung je Art von Problem. */
+    public final float[][] fixValue = new float[ProblemSolver.Diagnosis.values().length][ProblemSolver.Fix.values().length];
+    public final int[][] fixTries = new int[ProblemSolver.Diagnosis.values().length][ProblemSolver.Fix.values().length];
 
     private record Exp(float[] s, int a, float r, float[] s2, boolean[] ok2, boolean end) {
     }
@@ -57,7 +76,7 @@ public final class Brain {
     public float lastError;
 
     public Brain(RandomSource rnd) {
-        net = new NeuralNet(INPUTS, HIDDEN, Skill.COUNT, rnd);
+        net = new NeuralNet(rnd, LAYERS);
         target = net.copy();
     }
 
@@ -138,6 +157,7 @@ public final class Brain {
     /** Belohnung (positiv) oder Strafe (negativ) fuer das, was gerade passiert. */
     public void reward(float r, String why) {
         if (r == 0.0F || !Float.isFinite(r)) return;
+        byKind[kindOf(r, why).ordinal()] += r;
         pending += r;
         lifetimeReward += r;
         today += r;
@@ -145,6 +165,23 @@ public final class Brain {
             if (recent.size() >= 8) recent.pollFirst();
             recent.addLast(why + " " + (r > 0 ? "+" : "") + String.format(java.util.Locale.ROOT, "%.1f", r));
         }
+    }
+
+    static Kind kindOf(float r, String why) {
+        String w = why == null ? "" : why.toLowerCase(java.util.Locale.ROOT);
+        if (w.startsWith("team")) return Kind.TEAM;
+        if (w.contains("nachgedacht") || w.contains("problem") || w.contains("befreit")) return Kind.THINKING;
+        if (w.contains("gestorben") || w.contains("verletzt") || w.contains("lava") || w.contains("festgesteckt") || w.contains("unerreichbar")
+                || w.contains("kam nicht weiter") || w.contains("stillstand")) return Kind.SAFETY;
+        if (w.contains("freund") || w.contains("partner") || w.contains("verliebt") || w.contains("kind") || w.contains("geschenk")
+                || w.contains("bündnis") || w.contains("gespräch") || w.contains("erwachsen")) return Kind.SOCIAL;
+        if (w.contains("reich") || w.contains("taler") || w.contains("markt") || w.contains("verloren")) return Kind.WEALTH;
+        if (w.contains("neu") || w.contains("entdeckt") || w.contains("orte") || w.contains("erkundet")) return Kind.CURIOSITY;
+        return r >= 0.0F ? Kind.PROGRESS : Kind.FAILURE;
+    }
+
+    public int parameters() {
+        return net.parameters();
     }
 
     /** Aufgabe zu Ende: Erlebnis speichern und daraus lernen. */
@@ -158,7 +195,7 @@ public final class Brain {
         action = -1;
         state = null;
         pending = 0.0F;
-        learn(rnd, 12);
+        learn(rnd, 16);
     }
 
     /** Laufende Aufgabe abbrechen (z.B. nach dem Tod): zaehlt als beendet. */
@@ -234,6 +271,12 @@ public final class Brain {
             given++;
         }
         student.learn(rnd, Math.min(24, given * 2));
+        // Auch erzaehlen, welche Loesungen bei Problemen geholfen haben
+        for (int d = 0; d < fixValue.length; d++) {
+            for (int f = 0; f < fixValue[d].length; f++) {
+                if (fixTries[d][f] > student.fixTries[d][f]) student.fixValue[d][f] += (fixValue[d][f] - student.fixValue[d][f]) * 0.3F;
+            }
+        }
         return given;
     }
 
@@ -244,6 +287,12 @@ public final class Brain {
         decisions = (a.decisions + b.decisions) / 4;
         a.teach(this, 40, rnd);
         b.teach(this, 40, rnd);
+        for (int d = 0; d < fixValue.length; d++) {
+            for (int f = 0; f < fixValue[d].length; f++) {
+                fixValue[d][f] = (a.fixValue[d][f] + b.fixValue[d][f]) * 0.5F;
+                fixTries[d][f] = (a.fixTries[d][f] + b.fixTries[d][f]) / 2;
+            }
+        }
     }
 
     /** Startwissen aus dem Weltwissen der Zivilisation. */
@@ -276,6 +325,19 @@ public final class Brain {
         ListTag l = new ListTag();
         for (String s : recent) l.add(StringTag.valueOf(s));
         t.put("Recent", l);
+        int[] k = new int[byKind.length];
+        for (int i = 0; i < k.length; i++) k[i] = Float.floatToIntBits(byKind[i]);
+        t.putIntArray("Kinds", k);
+        int nd = fixValue.length, nf = fixValue[0].length;
+        int[] fv = new int[nd * nf], ft = new int[nd * nf];
+        for (int di = 0; di < nd; di++) {
+            for (int f = 0; f < nf; f++) {
+                fv[di * nf + f] = Float.floatToIntBits(fixValue[di][f]);
+                ft[di * nf + f] = fixTries[di][f];
+            }
+        }
+        t.putIntArray("FixValue", fv);
+        t.putIntArray("FixTries", ft);
         return t;
     }
 
@@ -298,5 +360,17 @@ public final class Brain {
         if (d.length == days.length) for (int i = 0; i < d.length; i++) days[i] = Float.intBitsToFloat(d[i]);
         recent.clear();
         for (Tag x : t.getList("Recent", Tag.TAG_STRING)) recent.addLast(x.getAsString());
+        int[] k = t.getIntArray("Kinds");
+        if (k.length == byKind.length) for (int i = 0; i < k.length; i++) byKind[i] = Float.intBitsToFloat(k[i]);
+        int nd = fixValue.length, nf = fixValue[0].length;
+        int[] fv = t.getIntArray("FixValue"), ft = t.getIntArray("FixTries");
+        if (fv.length == nd * nf && ft.length == nd * nf) {
+            for (int di = 0; di < nd; di++) {
+                for (int f = 0; f < nf; f++) {
+                    fixValue[di][f] = Float.intBitsToFloat(fv[di * nf + f]);
+                    fixTries[di][f] = ft[di * nf + f];
+                }
+            }
+        }
     }
 }

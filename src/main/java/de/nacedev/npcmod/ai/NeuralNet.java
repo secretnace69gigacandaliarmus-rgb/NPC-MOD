@@ -4,129 +4,171 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.util.RandomSource;
 
 /**
- * Ein kleines neuronales Netz (Eingaben -> versteckte Schicht mit tanh -> Ausgaben), komplett selbst geschrieben,
- * damit es ohne zusaetzliche Bibliotheken im Spiel laeuft. Es schaetzt fuer jede Faehigkeit, wie viel Belohnung
- * sie in der aktuellen Lage bringt (Q-Wert), und wird mit Gradientenabstieg trainiert - genau wie bei grossen KIs,
- * nur viel kleiner.
+ * Ein neuronales Netz mit beliebig vielen Schichten (Eingaben -> versteckte Schichten mit tanh -> Ausgaben),
+ * komplett selbst geschrieben, damit es ohne zusaetzliche Bibliotheken im Spiel laeuft. Es schaetzt fuer jede
+ * Faehigkeit, wie viel Belohnung sie in der aktuellen Lage bringt (Q-Wert), und wird mit Backpropagation und
+ * Gradientenabstieg trainiert - genau wie grosse KIs, nur kleiner.
  */
 public final class NeuralNet {
-    public final int in;
-    public final int hid;
-    public final int out;
-    final float[] w1;
-    final float[] b1;
-    final float[] w2;
-    final float[] b2;
-    /** Momentum fuer schnelleres, ruhigeres Lernen. */
-    private final float[] m1;
-    private final float[] m2;
+    public final int[] sizes;
+    /** Gewichte je Schicht, zeilenweise pro Ausgabe-Neuron: w[l][o * in + i]. */
+    final float[][] w;
+    final float[][] b;
+    private final float[][] mw;
+    private final float[][] mb;
 
-    public NeuralNet(int in, int hid, int out, RandomSource rnd) {
-        this.in = in;
-        this.hid = hid;
-        this.out = out;
-        w1 = new float[hid * in];
-        b1 = new float[hid];
-        w2 = new float[out * hid];
-        b2 = new float[out];
-        m1 = new float[w1.length];
-        m2 = new float[w2.length];
-        float s1 = (float) Math.sqrt(1.0D / in);
-        float s2 = (float) Math.sqrt(1.0D / hid) * 0.1F;
-        for (int i = 0; i < w1.length; i++) w1[i] = (float) rnd.nextGaussian() * s1;
-        for (int i = 0; i < w2.length; i++) w2[i] = (float) rnd.nextGaussian() * s2;
+    public NeuralNet(RandomSource rnd, int... sizes) {
+        this.sizes = sizes.clone();
+        int layers = sizes.length - 1;
+        w = new float[layers][];
+        b = new float[layers][];
+        mw = new float[layers][];
+        mb = new float[layers][];
+        for (int l = 0; l < layers; l++) {
+            int in = sizes[l], out = sizes[l + 1];
+            w[l] = new float[in * out];
+            b[l] = new float[out];
+            mw[l] = new float[in * out];
+            mb[l] = new float[out];
+            float s = (float) Math.sqrt(1.0D / in) * (l == layers - 1 ? 0.1F : 1.0F);
+            for (int i = 0; i < w[l].length; i++) w[l][i] = (float) rnd.nextGaussian() * s;
+        }
+    }
+
+    public int inputs() {
+        return sizes[0];
+    }
+
+    public int outputs() {
+        return sizes[sizes.length - 1];
+    }
+
+    /** Anzahl lernbarer Werte (Gewichte und Schwellen). */
+    public int parameters() {
+        int n = 0;
+        for (int l = 0; l < w.length; l++) n += w[l].length + b[l].length;
+        return n;
     }
 
     public NeuralNet copy() {
-        NeuralNet n = new NeuralNet(in, hid, out, RandomSource.create(0L));
+        NeuralNet n = new NeuralNet(RandomSource.create(0L), sizes);
         n.copyFrom(this);
         return n;
     }
 
-    public void copyFrom(NeuralNet o) {
-        if (!sameShape(o)) return;
-        System.arraycopy(o.w1, 0, w1, 0, w1.length);
-        System.arraycopy(o.b1, 0, b1, 0, b1.length);
-        System.arraycopy(o.w2, 0, w2, 0, w2.length);
-        System.arraycopy(o.b2, 0, b2, 0, b2.length);
+    public boolean sameShape(NeuralNet o) {
+        return o != null && java.util.Arrays.equals(o.sizes, sizes);
     }
 
-    public boolean sameShape(NeuralNet o) {
-        return o != null && o.in == in && o.hid == hid && o.out == out;
+    public void copyFrom(NeuralNet o) {
+        if (!sameShape(o)) return;
+        for (int l = 0; l < w.length; l++) {
+            System.arraycopy(o.w[l], 0, w[l], 0, w[l].length);
+            System.arraycopy(o.b[l], 0, b[l], 0, b[l].length);
+        }
     }
 
     /** Langsam an ein anderes Netz annaehern (z.B. Weltwissen <- Wissen eines NPCs). */
     public void blend(NeuralNet o, float tau) {
         if (!sameShape(o)) return;
-        mix(w1, o.w1, tau);
-        mix(b1, o.b1, tau);
-        mix(w2, o.w2, tau);
-        mix(b2, o.b2, tau);
+        for (int l = 0; l < w.length; l++) {
+            mix(w[l], o.w[l], tau);
+            mix(b[l], o.b[l], tau);
+        }
     }
 
-    private static void mix(float[] a, float[] b, float tau) {
-        for (int i = 0; i < a.length; i++) a[i] += (b[i] - a[i]) * tau;
+    private static void mix(float[] a, float[] c, float tau) {
+        for (int i = 0; i < a.length; i++) a[i] += (c[i] - a[i]) * tau;
     }
 
     /** Erbgut eines Kindes: Mittel beider Eltern plus etwas Zufall (Mutation). */
-    public static NeuralNet child(NeuralNet a, NeuralNet b, float mutation, RandomSource rnd) {
-        NeuralNet c = a.copy();
-        if (a.sameShape(b)) c.blend(b, 0.5F);
-        c.mutate(mutation, rnd);
-        return c;
+    public static NeuralNet child(NeuralNet a, NeuralNet c, float mutation, RandomSource rnd) {
+        NeuralNet n = a.copy();
+        if (a.sameShape(c)) n.blend(c, 0.5F);
+        n.mutate(mutation, rnd);
+        return n;
     }
 
     public void mutate(float sigma, RandomSource rnd) {
-        for (int i = 0; i < w1.length; i++) w1[i] += (float) rnd.nextGaussian() * sigma;
-        for (int i = 0; i < w2.length; i++) w2[i] += (float) rnd.nextGaussian() * sigma * 0.5F;
+        for (int l = 0; l < w.length; l++) {
+            float s = l == w.length - 1 ? sigma * 0.5F : sigma;
+            for (int i = 0; i < w[l].length; i++) w[l][i] += (float) rnd.nextGaussian() * s;
+        }
     }
 
     public float[] forward(float[] x) {
-        return forward(x, new float[hid]);
+        return forwardAll(x)[w.length];
     }
 
-    public float[] forward(float[] x, float[] h) {
-        for (int j = 0; j < hid; j++) {
-            float s = b1[j];
-            int o = j * in;
-            for (int i = 0; i < in; i++) s += w1[o + i] * x[i];
-            h[j] = (float) Math.tanh(s);
+    /** Alle Aktivierungen (a[0] = Eingabe, a[L] = Ausgabe). */
+    float[][] forwardAll(float[] x) {
+        int layers = w.length;
+        float[][] a = new float[layers + 1][];
+        a[0] = x;
+        for (int l = 0; l < layers; l++) {
+            int in = sizes[l], out = sizes[l + 1];
+            float[] prev = a[l], next = new float[out], wl = w[l], bl = b[l];
+            for (int o = 0; o < out; o++) {
+                float s = bl[o];
+                int off = o * in;
+                for (int i = 0; i < in; i++) s += wl[off + i] * prev[i];
+                next[o] = l == layers - 1 ? s : (float) Math.tanh(s);
+            }
+            a[l + 1] = next;
         }
-        float[] y = new float[out];
-        for (int k = 0; k < out; k++) {
-            float s = b2[k];
-            int o = k * hid;
-            for (int j = 0; j < hid; j++) s += w2[o + j] * h[j];
-            y[k] = s;
-        }
-        return y;
+        return a;
     }
 
     /**
-     * Ein Lernschritt: die Ausgabe 'action' soll naeher an 'target' kommen (quadratischer Fehler, Backpropagation).
-     * Gibt den Fehler vor dem Schritt zurueck.
+     * Ein Lernschritt: Ausgabe 'action' soll naeher an 'target' (Huber-Fehler, Backpropagation durch alle Schichten,
+     * mit Momentum). Gibt den Fehler vor dem Schritt zurueck.
      */
     public float train(float[] x, int action, float target, float lr) {
-        float[] h = new float[hid];
-        float[] y = forward(x, h);
-        float err = y[action] - target;
-        float g = Math.max(-2.0F, Math.min(2.0F, err));
-        int o = action * hid;
-        for (int j = 0; j < hid; j++) {
-            float gw2 = g * h[j];
-            float back = g * w2[o + j] * (1.0F - h[j] * h[j]);
-            m2[o + j] = 0.9F * m2[o + j] + gw2;
-            w2[o + j] -= lr * m2[o + j];
-            int p = j * in;
-            for (int i = 0; i < in; i++) {
-                if (x[i] == 0.0F) continue;
-                float gw1 = back * x[i];
-                m1[p + i] = 0.9F * m1[p + i] + gw1;
-                w1[p + i] -= lr * m1[p + i];
-            }
-            b1[j] -= lr * back;
+        int layers = w.length;
+        float[][] a = forwardAll(x);
+        float err = a[layers][action] - target;
+        float g = Math.max(-1.0F, Math.min(1.0F, err));
+        // Ausgabeschicht: nur das eine Ausgabe-Neuron bekommt einen Fehler
+        int L = layers - 1;
+        int inL = sizes[L];
+        float[] delta = new float[inL];
+        int off = action * inL;
+        for (int j = 0; j < inL; j++) {
+            float h = a[L][j];
+            delta[j] = g * w[L][off + j] * (L > 0 ? 1.0F - h * h : 1.0F);
+            mw[L][off + j] = 0.9F * mw[L][off + j] + g * h;
+            w[L][off + j] -= lr * mw[L][off + j];
         }
-        b2[action] -= lr * g;
+        mb[L][action] = 0.9F * mb[L][action] + g;
+        b[L][action] -= lr * mb[L][action];
+        // Versteckte Schichten
+        for (int l = L - 1; l >= 0; l--) {
+            int in = sizes[l], out = sizes[l + 1];
+            float[] prevDelta = new float[in];
+            float[] wl = w[l], mwl = mw[l];
+            float[] act = a[l];
+            for (int o = 0; o < out; o++) {
+                float d = delta[o];
+                if (d == 0.0F) continue;
+                int o0 = o * in;
+                for (int i = 0; i < in; i++) {
+                    if (l > 0) prevDelta[i] += d * wl[o0 + i];
+                    float gi = d * act[i];
+                    if (gi == 0.0F && mwl[o0 + i] == 0.0F) continue;
+                    mwl[o0 + i] = 0.9F * mwl[o0 + i] + gi;
+                    wl[o0 + i] -= lr * mwl[o0 + i];
+                }
+                mb[l][o] = 0.9F * mb[l][o] + d;
+                b[l][o] -= lr * mb[l][o];
+            }
+            if (l > 0) {
+                for (int i = 0; i < in; i++) {
+                    float h = act[i];
+                    prevDelta[i] *= 1.0F - h * h;
+                }
+            }
+            delta = prevDelta;
+        }
         return err;
     }
 
@@ -134,25 +176,25 @@ public final class NeuralNet {
 
     public CompoundTag save() {
         CompoundTag t = new CompoundTag();
-        t.putInt("In", in);
-        t.putInt("Hid", hid);
-        t.putInt("Out", out);
-        t.putIntArray("W1", bits(w1));
-        t.putIntArray("B1", bits(b1));
-        t.putIntArray("W2", bits(w2));
-        t.putIntArray("B2", bits(b2));
+        t.putIntArray("Sizes", sizes);
+        for (int l = 0; l < w.length; l++) {
+            t.putIntArray("W" + l, bits(w[l]));
+            t.putIntArray("B" + l, bits(b[l]));
+        }
         return t;
     }
 
     /** Laedt nur, wenn die Form passt (sonst bleibt das Netz, wie es ist). */
     public boolean load(CompoundTag t) {
-        if (t.getInt("In") != in || t.getInt("Hid") != hid || t.getInt("Out") != out) return false;
-        int[] a = t.getIntArray("W1"), b = t.getIntArray("B1"), c = t.getIntArray("W2"), d = t.getIntArray("B2");
-        if (a.length != w1.length || b.length != b1.length || c.length != w2.length || d.length != b2.length) return false;
-        unbits(a, w1);
-        unbits(b, b1);
-        unbits(c, w2);
-        unbits(d, b2);
+        if (!java.util.Arrays.equals(t.getIntArray("Sizes"), sizes)) return false;
+        for (int l = 0; l < w.length; l++) {
+            int[] a = t.getIntArray("W" + l), c = t.getIntArray("B" + l);
+            if (a.length != w[l].length || c.length != b[l].length) return false;
+        }
+        for (int l = 0; l < w.length; l++) {
+            unbits(t.getIntArray("W" + l), w[l]);
+            unbits(t.getIntArray("B" + l), b[l]);
+        }
         return true;
     }
 

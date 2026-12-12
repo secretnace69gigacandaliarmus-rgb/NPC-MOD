@@ -308,6 +308,28 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         return false;
     }
 
+    /** Was der NPC selbst gesetzt hat (damit er es nicht gleich wieder abbaut). */
+    private final java.util.LinkedHashMap<Long, Long> placedByMe = new java.util.LinkedHashMap<>();
+
+    public void notePlaced(BlockPos p) {
+        placedByMe.put(p.asLong(), this.level().getGameTime());
+        if (placedByMe.size() > 96) placedByMe.remove(placedByMe.keySet().iterator().next());
+    }
+
+    public boolean recentlyPlaced(BlockPos p) {
+        Long t = placedByMe.get(p.asLong());
+        return t != null && this.level().getGameTime() - t < 6000L;
+    }
+
+    /** Die Wegplanung hat alles abgesucht: dort kommt man (von hier) nicht hin. */
+    public void onUnreachable(BlockPos target) {
+        if (this.level().isClientSide) return;
+        long now = this.level().getGameTime();
+        places.remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.STUCK, target, this.level().dimension(), now);
+        places.remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.STUCK, target, this.level().dimension(), now);
+        reward(-0.3F, "Ziel unerreichbar");
+    }
+
     /** Die Wegfindung kam trotz aller Befreiungsversuche nicht weiter. */
     public void onStuck(BlockPos target) {
         if (this.level().isClientSide) return;

@@ -59,9 +59,31 @@ public final class Mover {
     private boolean exactTarget;
     /** Statistik: wie oft sich der NPC schon selbst befreit hat. */
     public int freedCount;
+    /** Eigene Wegplanung mit Abbauen/Platzieren (Spieler-Modus), wenn die normale Wegfindung nicht weiterkommt. */
+    private final PlanWalker walker;
+    private boolean planning;
+    private int plansForTarget;
+    @Nullable
+    private BlockPlanner.Goal goalSpec;
+    /** Wann zuletzt ein Ziel als unerreichbar erkannt wurde (fuer das Nachdenken). */
+    public long lastUnreachable = -100000L;
+    public int unreachableCount;
+    @Nullable
+    private BlockPos lastUnreachableTarget;
+    /** Nach dem Nachdenken: eine Weile lang gleich selbst planen. */
+    public long preferPlanUntil = -1L;
 
     public Mover(NpcEntity npc) {
         this.npc = npc;
+        this.walker = new PlanWalker(npc);
+    }
+
+    public PlanWalker walker() {
+        return walker;
+    }
+
+    public boolean planning() {
+        return planning;
     }
 
     public static double eyeDistSqr(NpcEntity npc, BlockPos pos) {
@@ -74,6 +96,7 @@ public final class Mover {
             stop();
             return ARRIVED;
         }
+        goalSpec = BlockPlanner.Goal.near(pos, reach);
         return drive(pos, 1, fast, WALK);
     }
 
@@ -90,6 +113,12 @@ public final class Mover {
             stop();
             return ARRIVED;
         }
+        // Ziel besetzt (jemand anderes steht genau da) und schon ganz nah: das reicht
+        if (dx * dx + dz * dz < 4.0D && Math.abs(dy) < 1.5D && occupied(pos)) {
+            stop();
+            return ARRIVED;
+        }
+        goalSpec = BlockPlanner.Goal.stand(pos);
         return drive(pos, 0, fast, walkSpeed);
     }
 
@@ -102,7 +131,13 @@ public final class Mover {
             stop();
             return ARRIVED;
         }
+        goalSpec = BlockPlanner.Goal.around(pos, dist);
         return drive(pos, Math.max(0, (int) dist - 1), fast, WALK);
+    }
+
+    private boolean occupied(BlockPos pos) {
+        return !npc.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, new net.minecraft.world.phys.AABB(pos),
+                e -> e != npc && e.isAlive()).isEmpty();
     }
 
     private BlockWorker digger() {
@@ -122,8 +157,40 @@ public final class Mover {
             pillarAt = null;
             detourTicks = 0;
             checkPos = npc.position();
+            planning = false;
+            plansForTarget = 0;
+            walker.stop();
+            long now = npc.level().getGameTime();
+            // Gerade erst festgestellt, dass man dort nicht hinkommt: nicht schon wieder versuchen
+            if (target.equals(lastUnreachableTarget) && now - lastUnreachable < 600L) {
+                target = null;
+                return FAILED;
+            }
+            if (npc.isPlayerMode() && goalSpec != null && now < preferPlanUntil) startPlanning();
         }
         exactTarget = accuracy == 0;
+        if (planning) {
+            if (npc.isSprinting()) npc.setSprinting(false);
+            int r = walker.tick();
+            if (r == PlanWalker.MOVING) return MOVING;
+            planning = false;
+            walker.stop();
+            if (r == PlanWalker.UNREACHABLE) {
+                unreachable(pos);
+                return FAILED;
+            }
+            if (r == PlanWalker.FAILED) {
+                npc.onStuck(pos);
+                stop();
+                return FAILED;
+            }
+            freedCount++;
+            repath = 0;
+            stuckChecks = 0;
+            nullPaths = 0;
+            checkPos = npc.position();
+            return MOVING;
+        }
         PathNavigation nav = npc.getNavigation();
         double distSqr = npc.position().distanceToSqr(Vec3.atBottomCenterOf(pos));
         boolean sprint = !npc.isInWater() && (fast || npc.isPlayerMode() && distSqr > AUTO_SPRINT * AUTO_SPRINT && npc.getHealth() > 6.0F);
@@ -167,6 +234,11 @@ public final class Mover {
                 nullPaths = 0;
                 nav.moveTo(path, speed);
             }
+            // Spieler-Modus: Kommt die normale Wegfindung nicht ans Ziel, wird selbst geplant (mit Abbauen und Bauen)
+            if (npc.isPlayerMode() && goalSpec != null && (path == null && nullPaths >= 2 || path != null && !path.canReach()
+                    && npc.position().distanceToSqr(Vec3.atBottomCenterOf(pos)) > 4.0D)) {
+                if (startPlanning()) return MOVING;
+            }
             if (nav.isDone()) {
                 // Kein Weg (mehr): die letzten Bloecke direkt ansteuern (aber nie in die Tiefe)
                 Vec3 c = Vec3.atBottomCenterOf(pos);
@@ -181,6 +253,7 @@ public final class Mover {
             checkPos = npc.position();
             if (moved < 0.3D || nullPaths >= 2) {
                 stuckChecks++;
+                if (npc.isPlayerMode() && stuckChecks >= 2 && goalSpec != null && startPlanning()) return MOVING;
                 unstick(pos);
             } else if (moved > 1.0D) {
                 if (stuckChecks >= 2) freedCount++;
@@ -193,6 +266,25 @@ public final class Mover {
             return FAILED;
         }
         return MOVING;
+    }
+
+    // ------------------------------------------------------------------ Selbst planen
+
+    private boolean startPlanning() {
+        if (plansForTarget >= 3 || goalSpec == null) return false;
+        plansForTarget++;
+        planning = true;
+        npc.getNavigation().stop();
+        walker.start(goalSpec);
+        return true;
+    }
+
+    private void unreachable(BlockPos pos) {
+        lastUnreachable = npc.level().getGameTime();
+        lastUnreachableTarget = pos.immutable();
+        unreachableCount++;
+        npc.onUnreachable(pos);
+        stop();
     }
 
     // ------------------------------------------------------------------ Befreien
@@ -226,27 +318,6 @@ public final class Mover {
             detourTicks = 20;
             return;
         }
-        boolean player = npc.isPlayerMode();
-        int dy = goal.getY() - feet.getY();
-        // 4) Wie ein Spieler: Hindernisse abbauen bzw. eine Treppe graben
-        if (player && stage >= 2) {
-            BlockPos[] order;
-            if (dy >= 2) {
-                // aus einem Loch heraus: Kopffreiheit schaffen, die Stufe vorne bleibt stehen
-                order = new BlockPos[]{feet.above(2), front.above(), front.above(2)};
-            } else if (dy <= -3 && nullPaths >= 2) {
-                // Ziel weit unten (z.B. auf einem Baum gelandet): langsam nach unten graben
-                order = new BlockPos[]{front.above(), front, front.below()};
-            } else {
-                order = new BlockPos[]{front.above(), front, feet.above(2)};
-            }
-            for (BlockPos p : order) {
-                if (mayDig(level, p, feet)) {
-                    digging = p;
-                    return;
-                }
-            }
-        }
         // 5) Seitlich ausweichen und neu versuchen
         if (stage >= 4 && stage % 2 == 0) {
             BlockPos side = findStand(level, feet.relative(dir.getClockWise(), npc.getRandom().nextBoolean() ? 2 : -2), 3);
@@ -258,16 +329,6 @@ public final class Mover {
                 repath = 0;
                 return;
             }
-        }
-        // 6) Hochbauen, wenn das Ziel oben liegt und Bloecke da sind
-        double hx = goal.getX() + 0.5D - npc.getX(), hz = goal.getZ() + 0.5D - npc.getZ();
-        if (player && exactTarget && stage >= 5 && dy >= 2 && hx * hx + hz * hz <= 6.25D && npc.onGround()
-                && Inv.count(npc.getInventory(), Tunneler::isFiller) > 0
-                && BlockRules.passableAir(level.getBlockState(feet.above(2)))) {
-            pillarAt = feet;
-            npc.getNavigation().stop();
-            npc.getJumpControl().jump();
-            return;
         }
         npc.getJumpControl().jump();
     }
@@ -345,6 +406,8 @@ public final class Mover {
         digging = null;
         pillarAt = null;
         detourTicks = 0;
+        planning = false;
+        walker.stop();
         if (digger != null) digger.reset();
     }
 

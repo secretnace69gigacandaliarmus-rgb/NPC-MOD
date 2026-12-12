@@ -90,7 +90,7 @@ public final class WorldMind extends SavedData {
     public long talerVolume;
 
     public WorldMind() {
-        culture = new NeuralNet(Brain.INPUTS, Brain.HIDDEN, Skill.COUNT, RandomSource.create(42L));
+        culture = new NeuralNet(RandomSource.create(42L), Brain.LAYERS);
     }
 
     public static WorldMind get(MinecraftServer server) {

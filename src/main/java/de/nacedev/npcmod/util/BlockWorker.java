@@ -192,6 +192,7 @@ public final class BlockWorker {
         if (fromHand && stack.isEmpty()) npc.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
         npc.getInventory().setChanged();
         placed++;
+        npc.notePlaced(p);
         return true;
     }
 
@@ -205,5 +206,6 @@ public final class BlockWorker {
         npc.swing(InteractionHand.MAIN_HAND);
         npc.markWorking();
         placed++;
+        npc.notePlaced(p);
     }
 }

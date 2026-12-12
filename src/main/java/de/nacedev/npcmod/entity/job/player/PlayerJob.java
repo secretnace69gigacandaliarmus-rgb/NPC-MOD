@@ -8,9 +8,11 @@ import de.nacedev.npcmod.entity.job.MinerJob;
 import de.nacedev.npcmod.entity.job.TreeCutter;
 import de.nacedev.npcmod.entity.job.Tunneler;
 import de.nacedev.npcmod.util.BlockWorker;
+import de.nacedev.npcmod.util.BlockRules;
 import de.nacedev.npcmod.util.Inv;
 import de.nacedev.npcmod.util.Mover;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
@@ -465,6 +467,13 @@ public class PlayerJob extends Job {
     // ------------------------------------------------------------------ Ablauf
 
     private boolean idle;
+    /** Nachdenken, wenn etwas nicht klappt. */
+    final Thinking thinking = new Thinking(this);
+    /** Faehigkeiten, die nach schlechter Erfahrung eine Weile gesperrt sind. */
+    private final long[] bannedUntil = new long[Skill.COUNT];
+    @Nullable
+    private Skill lastSkill;
+    private int lastResult;
     /** Faehigkeit des laufenden Schritts (null = Reflex wie Essen oder Schlafen, darueber wird nicht gelernt). */
     @Nullable
     private Skill skill;
@@ -493,7 +502,10 @@ public class PlayerJob extends Job {
         mine.noBridges = xp.cautionFall >= 0.5F;
         mine.lavaRadius = xp.cautionLava >= 0.4F ? 2 : 1;
         long now = level().getGameTime();
-        if (now % 100L == 0L) npc.aiBrain().tickDay(level().getDayTime() / 24000L);
+        if (now % 100L == 0L) {
+            npc.aiBrain().tickDay(level().getDayTime() / 24000L);
+            shapeRewards(now);
+        }
         if (pausedAt != 0L) {
             long away = now - pausedAt;
             pausedAt = 0L;
@@ -515,6 +527,27 @@ public class PlayerJob extends Job {
         }
         if (npc.isChild()) {
             childLife();
+            return;
+        }
+        // Nachdenken: haengt er fest oder dreht sich im Kreis?
+        Step remedy = thinking.tick(now, current, idle && current == null);
+        if (thinking.consumeTrigger()) {
+            if (current != null) {
+                current.abort();
+                finished(current, Step.FAILED);
+                endSkill(Step.FAILED);
+            }
+            mover.stop();
+            current = remedy;
+            skill = null;
+            idle = false;
+            if (remedy != null) {
+                goal = remedy.name();
+                stepStart = now;
+                watchStill = 0;
+            } else {
+                think = 1;
+            }
             return;
         }
         if (current != null) {
@@ -548,6 +581,45 @@ public class PlayerJob extends Job {
             watchStill = 0;
             watchPos = npc.blockPosition();
         }
+    }
+
+    // ------------------------------------------------------------------ Mehr Belohnungen (kleine, haeufige Signale)
+
+    private final java.util.Set<String> seenItems = new java.util.HashSet<>();
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet visitedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    private int lastFreed;
+
+    /** Alle 5 Sekunden: Neues entdeckt? Neue Gegend? Gefahr? Stillstand? Selbst einen Weg gefunden? */
+    private void shapeRewards(long now) {
+        de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
+        for (int i = 0; i < npc.getInventory().getContainerSize(); i++) {
+            ItemStack st = npc.getInventory().getItem(i);
+            if (st.isEmpty()) continue;
+            String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(st.getItem()).toString();
+            if (seenItems.add(id) && seenItems.size() > 3) {
+                b.reward(0.3F, "Neues Item: " + st.getHoverName().getString());
+                break;
+            }
+        }
+        long chunk = npc.chunkPosition().toLong() ^ ((long) level().dimension().location().hashCode() << 40);
+        if (visitedChunks.size() < 4096 && visitedChunks.add(chunk) && visitedChunks.size() > 1) b.reward(0.05F, null);
+        if (thinking.stillSince >= 0L && now - thinking.stillSince > 1200L && current != null && !(current instanceof PlayerSteps.Sleep)
+                && !(current instanceof SocialSteps.Shelter) && !(current instanceof HouseBuilder) && !(current instanceof CivSteps.Builder)
+                && !(current instanceof SmeltStep) && !(current instanceof SocialSteps.Talk)) {
+            b.reward(-0.15F, "Stillstand");
+        }
+        BlockPos feet = npc.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-1, -1, -1), feet.offset(1, 1, 1))) {
+            if (BlockRules.isLava(level().getBlockState(p))) {
+                b.reward(-0.2F, "zu nah an der Lava");
+                break;
+            }
+        }
+        if (mover.freedCount > lastFreed) {
+            b.reward(0.3F * Math.min(3, mover.freedCount - lastFreed), "selbst befreit");
+            lastFreed = mover.freedCount;
+        }
+        if (npc.isSleeping() && level().isNight()) b.reward(0.02F, null);
     }
 
     /** Stillstand erkennen: zwei Minuten ohne Bewegung, ohne Arbeit am Block und ohne neue Sachen = haengt fest. */
@@ -729,6 +801,9 @@ public class PlayerJob extends Job {
         brain.reward(net.minecraft.util.Mth.clamp(dw * 0.03F, -3.0F, 3.0F), dw >= 30.0F ? "reicher geworden" : dw <= -30.0F ? "Sachen verloren" : null);
         if (result == Step.DONE) brain.reward(0.2F, null);
         else brain.reward(-0.4F, skill.title + " ging schief");
+        thinking.onSkillEnd(skill, result == Step.DONE);
+        lastSkill = skill;
+        lastResult = result == Step.DONE ? 1 : -1;
         brain.finish(senses(), allowedSkills(), false, level().getGameTime(), npc.getRandom());
         skill = null;
         if (brain.decisions % 25 == 0 && level().getServer() != null) de.nacedev.npcmod.ai.WorldMind.get(level().getServer()).contribute(brain);
@@ -882,12 +957,117 @@ public class PlayerJob extends Job {
         s[37] = dim == Level.NETHER ? Math.min(1.0F, (level.getGameTime() - netherSince) / 12000.0F) : 0.0F;
         s[38] = dragonStage() / 9.0F;
         s[39] = failures / 4.0F;
+        // ---- Gelaende rund um ihn herum (wo kann er hin?)
+        BlockPos feet = npc.blockPosition();
+        int i = 40;
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            s[i] = BlockRules.passableAir(level.getBlockState(feet.relative(d))) ? 1.0F : 0.0F;
+            s[i + 4] = BlockRules.passableAir(level.getBlockState(feet.relative(d).above())) ? 1.0F : 0.0F;
+            i++;
+        }
+        int open = 0;
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-1, -1, -1), feet.offset(1, 1, 1))) {
+            if (BlockRules.passableAir(level.getBlockState(p))) open++;
+        }
+        s[48] = open / 27.0F;
+        s[49] = level.canSeeSky(feet.above()) ? 1.0F : 0.0F;
+        int surface = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.getX(), feet.getZ());
+        s[50] = Math.max(0.0F, Math.min(1.0F, (surface - feet.getY()) / 64.0F));
+        s[51] = npc.isInWater() ? 1.0F : 0.0F;
+        boolean lava = false;
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-3, -2, -3), feet.offset(3, 2, 3))) {
+            if (BlockRules.isLava(level.getBlockState(p))) {
+                lava = true;
+                break;
+            }
+        }
+        s[52] = lava ? 1.0F : 0.0F;
+        s[53] = level.getMaxLocalRawBrightness(feet) / 15.0F;
+        // ---- Wie laeuft es gerade?
+        long now = level.getGameTime();
+        s[54] = thinking.stillSince < 0L ? 0.0F : Math.min(1.0F, (now - thinking.stillSince) / 6000.0F);
+        s[55] = (float) Math.min(1.0D, thinking.recentRadius() / 16.0D);
+        s[56] = now - mover.lastUnreachable < 2400L ? 1.0F : 0.0F;
+        s[57] = Math.min(1.0F, thinking.failStreak / 4.0F);
+        s[58] = (float) Math.min(1.0D, Math.sqrt(feet.distSqr(home())) / 200.0D);
+        s[59] = (feet.getY() + 64) / 384.0F;
+        double t = (level.getDayTime() % 24000L) / 24000.0D * Math.PI * 2.0D;
+        s[60] = (float) Math.sin(t);
+        s[61] = (float) Math.cos(t);
+        net.minecraft.world.entity.LivingEntity enemy = level.getNearestEntity(net.minecraft.world.entity.monster.Monster.class,
+                net.minecraft.world.entity.ai.targeting.TargetingConditions.forCombat().range(32.0D), npc, npc.getX(), npc.getY(), npc.getZ(), npc.getBoundingBox().inflate(32.0D));
+        s[62] = enemy == null ? 1.0F : (float) Math.min(1.0D, enemy.distanceTo(npc) / 32.0D);
+        s[63] = Math.max(-1.0F, Math.min(1.0F, thinking.healthTrend() / 20.0F));
+        ItemStack hand = npc.getMainHandItem();
+        s[64] = hand.isDamageableItem() ? 1.0F - hand.getDamageValue() / (float) hand.getMaxDamage() : 0.0F;
+        s[65] = has(Items.WATER_BUCKET) ? 1.0F : 0.0F;
+        de.nacedev.npcmod.ai.PlaceMemory pm = npc.places();
+        s[66] = Math.min(1.0F, (pm.count(de.nacedev.npcmod.ai.PlaceMemory.Kind.TREES) + pm.count(de.nacedev.npcmod.ai.PlaceMemory.Kind.IRON)
+                + pm.count(de.nacedev.npcmod.ai.PlaceMemory.Kind.DIAMOND)) / 12.0F);
+        int allies = 0;
+        if (a != null) {
+            for (java.util.UUID id : a.members.keySet()) {
+                LivingEntity e = de.nacedev.npcmod.social.SocialWorld.find(level, id);
+                if (e != null && e != npc && e.distanceToSqr(npc) < 32 * 32) allies++;
+            }
+        }
+        s[67] = Math.min(1.0F, allies / 4.0F);
+        NpcEntity partner = de.nacedev.npcmod.social.Family.partnerOf(npc);
+        s[68] = partner != null && partner.distanceToSqr(npc) < 32 * 32 ? 1.0F : 0.0F;
+        s[69] = Math.max(-1.0F, Math.min(1.0F, npc.aiBrain().today() / 50.0F));
+        s[70] = lastSkill == null ? 0.0F : (lastSkill.ordinal() + 1) / (float) Skill.COUNT;
+        s[71] = lastResult;
+        int banned = 0;
+        for (long b : bannedUntil) if (b > now) banned++;
+        s[72] = Math.min(1.0F, banned / 5.0F);
+        s[73] = thinking.busy() ? 1.0F : 0.0F;
+        s[74] = mover.planning() ? 1.0F : 0.0F;
+        s[75] = log(Inv.count(npc.getInventory(), de.nacedev.npcmod.entity.job.Tunneler::isFiller), 64);
+        s[76] = log(count(st -> st.is(Items.ARROW)), 64);
+        s[77] = level.isNight() && bedPos == null ? 1.0F : 0.0F;
+        s[78] = log((int) de.nacedev.npcmod.ai.Economy.wealth(npc), 1000);
+        s[79] = Math.min(1.0F, thinking.problems / 10.0F);
         return s;
     }
 
     // ------------------------------------------------------------------ Was gerade moeglich ist
 
     boolean[] allowedSkills() {
+        boolean[] ok = allowedRaw();
+        long now = level().getGameTime();
+        int left = 0;
+        for (int i = 0; i < ok.length; i++) {
+            if (ok[i] && bannedUntil[i] > now) ok[i] = false;
+            if (ok[i]) left++;
+        }
+        if (left == 0) ok = allowedRaw();
+        return ok;
+    }
+
+    @Nullable
+    Skill skillNow() {
+        return skill;
+    }
+
+    void banSkill(Skill s, long ticks) {
+        bannedUntil[s.ordinal()] = level().getGameTime() + ticks;
+        npc.aiBrain().reward(-1.0F, s.title + " vorerst aufgegeben");
+    }
+
+    void dropJunkNow() {
+        dropJunk();
+    }
+
+    BlockPos baseChestPos() {
+        return baseChest;
+    }
+
+    @Nullable
+    Recipes.Recipe craftWantedNow() {
+        return craftWanted();
+    }
+
+    private boolean[] allowedRaw() {
         boolean[] ok = new boolean[Skill.COUNT];
         ServerLevel level = level();
         net.minecraft.resources.ResourceKey<Level> dim = level.dimension();
@@ -1380,7 +1560,35 @@ public class PlayerJob extends Job {
         t.putInt("Ambition", ambition());
         t.putInt("Town", team().townLevel);
         t.putBoolean("Child", npc.isChild());
+        t.putInt("Params", b.parameters());
+        t.putString("Think", thinking.lastThought.isEmpty() ? thinking.summary() : thinking.lastThought + " (" + thinking.summary() + ")");
+        t.putString("Fixes", thinking.learnedFixes());
+        StringBuilder k = new StringBuilder();
+        for (de.nacedev.npcmod.ai.Brain.Kind kind : de.nacedev.npcmod.ai.Brain.Kind.values()) {
+            float v = b.byKind[kind.ordinal()];
+            if (Math.abs(v) < 0.5F) continue;
+            if (k.length() > 0) k.append(" · ");
+            k.append(kind.title).append(v > 0 ? " +" : " ").append(Math.round(v));
+        }
+        t.putString("Kinds", k.toString());
+        de.nacedev.npcmod.util.PlanWalker w = mover.walker();
+        t.putString("Plans", w.plansMade + "x selbst geplant, " + w.blocksBroken + " abgebaut, " + w.blocksPlaced + " gesetzt");
         return t;
+    }
+
+    /** Nur fuer Tests. */
+    public void debugFastThinking() {
+        thinking.fast = true;
+    }
+
+    public int debugProblems() {
+        return thinking.problems;
+    }
+
+    public String thinkingText() {
+        String fixes = thinking.learnedFixes();
+        return (thinking.lastThought.isEmpty() ? "Alles gut, kein Problem gerade." : thinking.lastThought) + " Bisher: " + thinking.summary() + "."
+                + (fixes.isEmpty() ? "" : " Gelernt: " + fixes + ".");
     }
 
     /** Die (gelernt) besten bzw. schlechtesten Faehigkeiten. */

@@ -577,7 +577,7 @@ public class NpcEditorScreen extends Screen {
         if (!active) g.drawString(this.font, "Eigenes Denken und Sozialleben gibt es im Spieler-Modus.", x, top + 214, 0x707070);
     }
 
-    /** Das lernende Gehirn: Ziel, was es gerade warum macht, Lernkurve, Belohnungen, Gedaechtnis, Familie, Haus. */
+    /** Das lernende Gehirn: Ziel, was es gerade warum macht, Lernkurve, Belohnungen, Nachdenken, Gedaechtnis, Familie, Haus. */
     private void renderBrain(GuiGraphics g, int x) {
         CompoundTag a = info.getCompound("Ai");
         if (a.isEmpty()) {
@@ -585,72 +585,67 @@ public class NpcEditorScreen extends Screen {
             return;
         }
         int w = 312;
-        int y = top + 44;
-        g.drawString(this.font, this.font.plainSubstrByWidth("Ziel Ender-Drache: " + a.getString("Goal"), w), x, y, 0xFFD27F);
-        y += 11;
-        g.drawString(this.font, this.font.plainSubstrByWidth("Macht gerade: " + a.getString("Doing"), w), x, y, 0xFFFFFF);
-        y += 10;
-        g.drawString(this.font, this.font.plainSubstrByWidth("Entschieden: " + a.getString("Choice"), w), x, y, 0xC0C0C0);
-        y += 12;
+        int y = top + 43;
+        y = line(g, "Ziel Ender-Drache: " + a.getString("Goal"), x, y, w, 0xFFD27F);
+        y = line(g, "Macht gerade: " + a.getString("Doing"), x, y, w, 0xFFFFFF);
+        y = line(g, "Entschieden: " + a.getString("Choice"), x, y, w, 0xC0C0C0);
         int learned = a.getInt("Learned");
         g.drawString(this.font, "Instinkt", x, y, 0xA0A0A0);
         g.fill(x + 50, y + 1, x + 190, y + 8, 0xFF8A6A30);
         g.fill(x + 50, y + 1, x + 50 + Math.round(140 * Math.max(0, Math.min(100, learned)) / 100.0F), y + 8, 0xFF55AADD);
         g.drawString(this.font, "Gelerntes " + learned + "%", x + 196, y, 0x55AADD);
-        y += 11;
-        g.drawString(this.font, this.font.plainSubstrByWidth(a.getLong("Decisions") + " Entscheidungen · " + a.getLong("Explored") + "x Neues probiert · "
-                + a.getInt("Freed") + "x selbst befreit", w), x, y, 0xC0C0C0);
-        y += 12;
+        y += 10;
+        y = line(g, String.format(java.util.Locale.GERMANY, "Gehirn: %,d Werte · %d Entscheidungen · %dx Neues probiert", a.getInt("Params"),
+                a.getLong("Decisions"), a.getLong("Explored")), x, y, w, 0xC0C0C0);
         // Lernkurve: Belohnung pro Minecraft-Tag
         int[] curve = a.getIntArray("Curve");
-        g.drawString(this.font, "Belohnung pro Tag:", x, y, 0xA0A0A0);
-        int cx = x + 100, ch = 24, base = y + ch - 2;
-        g.fill(cx, y - 2, cx + 150, base + 2, 0xFF202030);
+        g.drawString(this.font, "Belohnung/Tag:", x, y + 5, 0xA0A0A0);
+        int cx = x + 80, ch = 18;
+        g.fill(cx, y, cx + 150, y + ch, 0xFF202030);
         int max = 1;
         for (int c : curve) max = Math.max(max, Math.abs(c));
         max = Math.max(max, Math.abs(a.getInt("Today")));
-        int mid = y - 2 + (ch + 4) / 2;
+        int mid = y + ch / 2;
         g.fill(cx, mid, cx + 150, mid + 1, 0xFF404050);
         for (int i = 0; i <= curve.length; i++) {
             int v = i < curve.length ? curve[i] : a.getInt("Today");
-            int hgt = Math.round(v / (float) max * (ch / 2.0F));
+            int hgt = Math.round(v / (float) max * (ch / 2.0F - 1));
             int bx = cx + 4 + i * 13;
             int col = i == curve.length ? 0xFFFFFF77 : v >= 0 ? 0xFF55DD55 : 0xFFDD5555;
             if (hgt >= 0) g.fill(bx, mid - hgt, bx + 9, mid, col);
             else g.fill(bx, mid, bx + 9, mid - hgt, col);
         }
-        y += ch + 6;
+        y += ch + 3;
+        if (!a.getString("Kinds").isBlank()) y = line(g, "Belohnungen: " + a.getString("Kinds"), x, y, w, 0xFFDD77);
         net.minecraft.nbt.ListTag rec = a.getList("Recent", net.minecraft.nbt.Tag.TAG_STRING);
         if (!rec.isEmpty()) {
             StringBuilder b = new StringBuilder();
             for (int i = rec.size() - 1; i >= 0 && b.length() < 90; i--) b.append(b.length() > 0 ? " · " : "").append(rec.getString(i));
-            g.drawString(this.font, this.font.plainSubstrByWidth("Zuletzt: " + b, w), x, y, 0xFFDD77);
-            y += 10;
+            y = line(g, "Zuletzt: " + b, x, y, w, 0xE0C070);
         }
-        String best = a.getString("Best");
-        if (!best.isBlank()) {
-            g.drawString(this.font, this.font.plainSubstrByWidth("Lohnt sich (gelernt): " + best, w), x, y, 0x77DD77);
-            y += 10;
+        String best = a.getString("Best"), worst = a.getString("Worst");
+        if (!best.isBlank() || !worst.isBlank()) {
+            y = line(g, (best.isBlank() ? "" : "Lohnt sich: " + best) + (worst.isBlank() ? "" : (best.isBlank() ? "" : " | ") + "Lieber nicht: " + worst), x, y, w, 0x77DD77);
         }
-        String worst = a.getString("Worst");
-        if (!worst.isBlank()) {
-            g.drawString(this.font, this.font.plainSubstrByWidth("Lohnt sich nicht: " + worst, w), x, y, 0xFF7777);
-            y += 10;
-        }
+        y = line(g, "Nachdenken: " + a.getString("Think"), x, y, w, 0x99CCFF);
+        if (!a.getString("Fixes").isBlank()) y = line(g, "Gelernt: " + a.getString("Fixes"), x, y, w, 0x99CCFF);
+        y = line(g, "Weg: " + a.getString("Plans"), x, y, w, 0xA0A0A0);
         String places = a.getString("Places");
-        g.drawString(this.font, this.font.plainSubstrByWidth("Gedächtnis: " + (places.isBlank() ? "noch nichts" : places), w), x, y, 0xC0C0FF);
-        y += 10;
+        y = line(g, "Gedächtnis: " + (places.isBlank() ? "noch nichts" : places), x, y, w, 0xC0C0FF);
         String house = a.getInt("Beauty") < 0 ? "noch nicht angesehen" : a.getInt("Beauty") + "/100 (Anspruch " + a.getInt("Ambition") + ")";
-        g.drawString(this.font, this.font.plainSubstrByWidth("Haus: " + house + (a.getString("Flaws").isBlank() ? "" : " – " + a.getString("Flaws")), w), x, y, 0xC0C0C0);
-        y += 10;
+        y = line(g, "Haus: " + house + (a.getString("Flaws").isBlank() ? "" : " – " + a.getString("Flaws")), x, y, w, 0xC0C0C0);
         CompoundTag m = info.getCompound("Mind");
         String fam = (m.contains("Partner") ? "Partner: " + m.getString("Partner") : "Single")
                 + (m.contains("Children") ? " · Kinder: " + m.getString("Children") : "")
                 + (m.contains("Parents") ? " · Eltern: " + m.getString("Parents") : "")
-                + (a.getBoolean("Child") ? " · (noch ein Kind)" : "");
-        g.drawString(this.font, this.font.plainSubstrByWidth(fam, w), x, y, 0xFF99CC);
-        y += 10;
-        g.drawString(this.font, this.font.plainSubstrByWidth("Taler: " + m.getInt("Taler") + " · Stadt: Stufe " + a.getInt("Town"), w), x, y, 0xFFD27F);
+                + (a.getBoolean("Child") ? " · (noch ein Kind)" : "")
+                + " · " + m.getInt("Taler") + " Taler · Stadt Stufe " + a.getInt("Town");
+        line(g, fam, x, y, w, 0xFF99CC);
+    }
+
+    private int line(GuiGraphics g, String text, int x, int y, int w, int color) {
+        g.drawString(this.font, this.font.plainSubstrByWidth(text, w), x, y, color);
+        return y + 10;
     }
 
     private void renderDialog(GuiGraphics g, int x) {

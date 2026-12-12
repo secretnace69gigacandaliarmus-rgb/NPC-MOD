@@ -163,6 +163,9 @@ public final class SocialChat {
                 return "Unser großes Ziel: den Ender-Drachen als Team besiegen und eine Stadt aufbauen. Stand: " + pj.dragonStageText() + ".";
             }
         }
+        if (any(t, "was ist los", "steckst du fest", "hängst du fest", "haengst du fest", "warum stehst du", "kommst du nicht weiter", "problem")) {
+            if (npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj) return pj.thinkingText();
+        }
         if (any(t, "gehirn", "wie lernst du", "wie denkst du", "warum machst du", "lohnt sich")) {
             de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
             String best = npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj ? pj.skillRanking(true) : "";

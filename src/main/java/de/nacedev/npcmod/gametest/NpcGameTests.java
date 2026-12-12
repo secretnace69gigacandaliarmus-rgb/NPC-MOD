@@ -1003,6 +1003,7 @@ public final class NpcGameTests {
         copy.load(brain.save());
         float[] q2 = copy.net.forward(state);
         helper.assertTrue(Math.abs(q2[1] - q[1]) < 1.0E-4F && copy.decisions == brain.decisions, "Gehirn wurde nicht richtig gespeichert");
+        helper.assertTrue(brain.parameters() >= 32420, "Gehirn ist nicht 10x so groß: " + brain.parameters() + " Werte");
         NpcMod.LOGGER.info("[NpcTest] Gehirn lernt gegen den Instinkt: {}/50 richtige Wahl, Q={}/{}/{}", picksOfBest, q[0], q[1], q[2]);
         helper.succeed();
     }
@@ -1177,6 +1178,116 @@ public final class NpcGameTests {
             }
             Entity e = helper.getLevel().getServer().getLevel(Level.END) != null ? helper.getLevel().getServer().getLevel(Level.END).getEntity(id) : null;
             cleanup(npc, e);
+        });
+    }
+
+    // ------------------------------------------------------------------ 1.3: eigene Wegplanung und Nachdenken
+
+    /** Ein Spieler-NPC, der nichts anderes tut, als zu seiner Heimat zu gehen. */
+    private static NpcEntity walker(GameTestHelper helper, BlockPos at, String name, BlockPos home) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = social(helper, at, name, false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        npc.mind().debugNoSocial = true;
+        npc.setHome(helper.absolutePos(home), 0.0F);
+        return npc;
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 900, batch = "planwall")
+    public static void plansThroughAWall(GameTestHelper helper) {
+        // Ziel in einem geschlossenen Steinraum ohne Tuer
+        for (int x = 12; x <= 16; x++) {
+            for (int z = 12; z <= 16; z++) {
+                for (int y = 3; y <= 6; y++) {
+                    boolean wall = x == 12 || x == 16 || z == 12 || z == 16 || y == 6;
+                    helper.setBlock(new BlockPos(x, y, z), wall ? Blocks.STONE : Blocks.AIR);
+                }
+            }
+        }
+        NpcEntity npc = walker(helper, new BlockPos(4, 3, 14), "Wanddurchbrecher", new BlockPos(14, 3, 14));
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
+        helper.succeedWhen(() -> {
+            BlockPos rel = npc.blockPosition().subtract(helper.absolutePos(BlockPos.ZERO));
+            helper.assertTrue(rel.getX() >= 13 && rel.getX() <= 15 && rel.getZ() >= 13 && rel.getZ() <= 15, "Nicht im Raum angekommen" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Weg durch die Wand selbst geplant ({}){}", ((PlayerJob) npc.npcBrain().job()).aiSummary().getString("Plans"), info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 900, batch = "planpillar")
+    public static void pillarsUpOntoATower(GameTestHelper helper) {
+        for (int y = 3; y <= 6; y++) helper.setBlock(new BlockPos(14, y, 14), Blocks.STONE);
+        NpcEntity npc = walker(helper, new BlockPos(6, 3, 14), "Turmbauer", new BlockPos(14, 7, 14));
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 32));
+        helper.succeedWhen(() -> {
+            BlockPos rel = npc.blockPosition().subtract(helper.absolutePos(BlockPos.ZERO));
+            helper.assertTrue(rel.getX() == 14 && rel.getZ() == 14 && rel.getY() == 7, "Nicht oben auf dem Turm" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Hochgebaut und auf den Turm gestiegen ({})", ((PlayerJob) npc.npcBrain().job()).aiSummary().getString("Plans"));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "planbridge")
+    public static void bridgesOverAGap(GameTestHelper helper) {
+        // Eine Insel aus Stein ueber der Wiese, getrennt durch eine Luecke - Ziel auf der anderen Seite
+        for (int x = 2; x <= 17; x++) {
+            for (int z = 12; z <= 14; z++) {
+                boolean gap = x >= 8 && x <= 11;
+                helper.setBlock(new BlockPos(x, 6, z), gap ? Blocks.AIR : Blocks.STONE);
+            }
+        }
+        for (int y = 3; y <= 5; y++) {
+            for (int x = 8; x <= 11; x++) {
+                for (int z = 12; z <= 14; z++) helper.setBlock(new BlockPos(x, y, z), Blocks.AIR);
+            }
+        }
+        // Die Wiese unter der Luecke wird zur tiefen Grube (so kann man nicht einfach runterspringen und drumherum gehen)
+        for (int x = 8; x <= 11; x++) {
+            for (int z = 12; z <= 14; z++) helper.setBlock(new BlockPos(x, 2, z), Blocks.LAVA);
+        }
+        for (int x = 2; x <= 17; x++) {
+            for (int z : new int[]{11, 15}) {
+                for (int y = 3; y <= 9; y++) helper.setBlock(new BlockPos(x, y, z), Blocks.BEDROCK);
+            }
+        }
+        NpcEntity npc = walker(helper, new BlockPos(3, 7, 13), "Brückenbauer", new BlockPos(15, 7, 13));
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 32));
+        helper.succeedWhen(() -> {
+            BlockPos rel = npc.blockPosition().subtract(helper.absolutePos(BlockPos.ZERO));
+            helper.assertTrue(rel.getX() >= 14 && rel.getY() == 7, "Nicht über die Lücke gekommen" + info(helper, npc));
+            helper.assertTrue(npc.getHealth() >= npc.getMaxHealth() - 0.5F && !npc.isOnFire(), "Hat sich verletzt");
+            NpcMod.LOGGER.info("[NpcTest] Brücke über die Lücke gebaut ({})", ((PlayerJob) npc.npcBrain().job()).aiSummary().getString("Plans"));
+            for (int x = 8; x <= 11; x++) {
+                for (int z = 12; z <= 14; z++) helper.setBlock(new BlockPos(x, 2, z), Blocks.GRASS_BLOCK);
+            }
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "thinking")
+    public static void noticesUnreachableGoalAndThinks(GameTestHelper helper) {
+        // Heimat in einem Kasten aus Grundgestein: dort kommt niemand hin
+        for (int x = 14; x <= 16; x++) {
+            for (int z = 14; z <= 16; z++) {
+                for (int y = 2; y <= 5; y++) {
+                    boolean inside = x == 15 && z == 15 && (y == 3 || y == 4);
+                    helper.setBlock(new BlockPos(x, y, z), inside ? Blocks.AIR : Blocks.BEDROCK);
+                }
+            }
+        }
+        NpcEntity npc = walker(helper, new BlockPos(4, 3, 4), "Grübler", new BlockPos(15, 3, 15));
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugFastThinking();
+        helper.succeedWhen(() -> {
+            helper.assertTrue(pj.debugProblems() >= 1, "Hat das Problem nicht bemerkt" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Unerreichbares Ziel erkannt und nachgedacht: {}", pj.thinkingText());
+            for (int x = 14; x <= 16; x++) {
+                for (int z = 14; z <= 16; z++) {
+                    for (int y = 3; y <= 5; y++) helper.setBlock(new BlockPos(x, y, z), Blocks.AIR);
+                    helper.setBlock(new BlockPos(x, 2, z), Blocks.GRASS_BLOCK);
+                }
+            }
+            cleanup(npc);
         });
     }
 }
