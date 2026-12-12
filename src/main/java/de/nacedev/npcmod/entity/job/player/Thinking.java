@@ -36,6 +36,8 @@ final class Thinking {
     private final NpcEntity npc;
     private final ArrayDeque<BlockPos> samples = new ArrayDeque<>();
     private final ArrayDeque<Float> health = new ArrayDeque<>();
+    /** Wie viele Gegenstaende er bei jeder Probe hatte (wer etwas sammelt, steckt nicht fest). */
+    private final ArrayDeque<Integer> items = new ArrayDeque<>();
     private int sampleTimer;
     private long cooldownUntil;
     /** Nur fuer Tests: schneller bemerken. */
@@ -130,7 +132,9 @@ final class Thinking {
             sampleTimer = 0;
             samples.addLast(npc.blockPosition());
             health.addLast(npc.getHealth());
+            items.addLast(Inv.countAll(npc, st -> true) + job.worker().placed);
             while (samples.size() > 40) samples.pollFirst();
+            while (items.size() > 40) items.pollFirst();
             while (health.size() > Math.max(3, 1200 / sampleTicks())) health.pollFirst();
             if (recentRadius() > 3.0D) stillSince = -1L;
             else if (stillSince < 0L) stillSince = now;
@@ -160,13 +164,14 @@ final class Thinking {
             fix = null;
             diagnosis = null;
             samples.clear();
+            items.clear();
             return null;
         }
         if (now < cooldownUntil || npc.isChild() || npc.isSleeping()) return null;
         // Bemerken
         boolean stationary = isStationary(current) || idle && npc.blockPosition().distSqr(job.home()) < 64.0D;
         boolean miner = current instanceof PlayerSteps.Mine;
-        boolean stuck = !stationary && samples.size() >= window(miner) && lastRadius(window(miner)) <= 4.0D;
+        boolean stuck = !stationary && samples.size() >= window(miner) && lastRadius(window(miner)) <= 4.0D && !productive(window(miner));
         boolean loop = failStreak >= 3;
         boolean unreachable = job.mover().unreachableCount >= 2 && now - job.mover().lastUnreachable < 2400L;
         if (!stuck && !loop && !unreachable) return null;
@@ -190,6 +195,13 @@ final class Thinking {
         unreachableSeen = 0;
         triggered = true;
         return apply(d, f, current);
+    }
+
+    /** Hat er in diesem Zeitraum etwas gesammelt oder gebaut? Dann arbeitet er und steckt nicht fest. */
+    private boolean productive(int n) {
+        if (items.size() < n) return false;
+        Integer[] arr = items.toArray(new Integer[0]);
+        return arr[arr.length - 1] - arr[arr.length - n] >= 2;
     }
 
     private double lastRadius(int n) {
