@@ -974,7 +974,6 @@ public final class NpcGameTests {
                 new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Nace"));
         BlockPos p = helper.absolutePos(new BlockPos(7, 3, 5));
         player.setPos(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
-        helper.getLevel().addFreshEntity(player);
         int[] before = {0};
         helper.runAfterDelay(2, () -> {
             before[0] = n.repliesSent;
@@ -985,7 +984,6 @@ public final class NpcGameTests {
         helper.succeedWhen(() -> {
             helper.assertTrue(n.repliesSent > before[0], "Keine Antwort");
             NpcMod.LOGGER.info("[NpcTest] Antwortet erst nach dem Spieler: \"{}\"", n.getSpeech());
-            player.discard();
             cleanup(n);
         });
     }
