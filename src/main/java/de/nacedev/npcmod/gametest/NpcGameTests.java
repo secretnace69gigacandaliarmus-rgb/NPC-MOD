@@ -954,8 +954,10 @@ public final class NpcGameTests {
         helper.getLevel().setDayTime(18000);
         NpcEntity n = social(helper, new BlockPos(3, 3, 3), "Opfer", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
         n.mind().debugNoSocial = true;
-        n.settings.invulnerable = true;
+        // Nicht unverwundbar: Unverwundbare (wie Spieler im Kreativmodus) greifen Monster nicht an
+        n.settings.maxHealth = 60.0F;
         n.applySettings(false);
+        n.setHealth(60.0F);
         net.minecraft.world.entity.monster.Zombie zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(10, 3, 3));
         net.minecraft.world.entity.monster.Creeper creeper = helper.spawn(EntityType.CREEPER, new BlockPos(3, 3, 11));
         helper.succeedWhen(() -> {
