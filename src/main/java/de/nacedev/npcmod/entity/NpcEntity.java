@@ -110,6 +110,17 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     private int workingTicks;
     private boolean applyingName;
     private boolean respawnPending;
+    /** Ortsgedaechtnis (Rohstoffe, Gefahren, Festungen ...). */
+    private final de.nacedev.npcmod.ai.PlaceMemory places = new de.nacedev.npcmod.ai.PlaceMemory();
+    /** Lernendes Gehirn (nur Spieler-Modus, wird bei Bedarf angelegt). */
+    @Nullable
+    private de.nacedev.npcmod.ai.Brain aiBrain;
+    /** Kind: so viele Ticks bis zum Erwachsensein (0 = erwachsen). */
+    private int childTicks;
+    public static final int CHILD_TIME = 24000;
+    private long lastSelfTalk = -100000L;
+    private int sprintJumpDelay;
+    private final de.nacedev.npcmod.util.NpcChunks.Hold chunkHold = new de.nacedev.npcmod.util.NpcChunks.Hold();
 
     public NpcEntity(EntityType<? extends NpcEntity> type, Level level) {
         super(type, level);
@@ -124,10 +135,13 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         this.inventory.addListener(c -> Gear.markDirty(this));
     }
 
+    /** Grundtempo genau wie bei einem Spieler (gehen 4,3 Bloecke/s). */
+    public static final double PLAYER_SPEED = 0.1D;
+
     public static AttributeSupplier.Builder createAttributes() {
         return PathfinderMob.createMobAttributes()
                 .add(Attributes.MAX_HEALTH, 20.0D)
-                .add(Attributes.MOVEMENT_SPEED, 0.5D)
+                .add(Attributes.MOVEMENT_SPEED, PLAYER_SPEED)
                 .add(Attributes.ATTACK_DAMAGE, 1.0D)
                 .add(Attributes.ATTACK_SPEED, 4.0D)
                 .add(Attributes.FOLLOW_RANGE, 48.0D);
@@ -258,6 +272,77 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         return mind;
     }
 
+    public boolean isPlayerMode() {
+        return settings.job == NpcJob.PLAYER;
+    }
+
+    public de.nacedev.npcmod.ai.PlaceMemory places() {
+        return places;
+    }
+
+    public boolean hasAiBrain() {
+        return aiBrain != null;
+    }
+
+    /** Das lernende Gehirn. Neue NPCs starten mit dem Weltwissen ihrer Zivilisation (falls es schon eins gibt). */
+    public de.nacedev.npcmod.ai.Brain aiBrain() {
+        if (aiBrain == null) {
+            aiBrain = new de.nacedev.npcmod.ai.Brain(this.random);
+            MinecraftServer server = this.level().getServer();
+            if (server != null) {
+                de.nacedev.npcmod.ai.WorldMind world = de.nacedev.npcmod.ai.WorldMind.get(server);
+                if (world.hasCulture()) aiBrain.adopt(world.culture, world.cultureDecisions);
+            }
+        }
+        return aiBrain;
+    }
+
+    /** Belohnung/Strafe fuer das lernende Gehirn (nur Spieler-Modus). */
+    public void reward(float r, String why) {
+        if (isPlayerMode() && !this.level().isClientSide) aiBrain().reward(r, why);
+    }
+
+    /** Darf hier nichts abgebaut werden (eigenes Haus, Portal, Kisten ...)? */
+    public boolean isProtected(BlockPos pos) {
+        if (npcBrain().job() instanceof PlayerJob pj) return pj.isProtected(pos);
+        return false;
+    }
+
+    /** Die Wegfindung kam trotz aller Befreiungsversuche nicht weiter. */
+    public void onStuck(BlockPos target) {
+        if (this.level().isClientSide) return;
+        long now = this.level().getGameTime();
+        places.remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.STUCK, target, this.level().dimension(), now);
+        places.remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.STUCK, this.blockPosition(), this.level().dimension(), now);
+        reward(-0.6F, "festgesteckt");
+    }
+
+    public boolean isChild() {
+        return childTicks > 0;
+    }
+
+    /** Nur fuer Tests: wie lange das Kind noch waechst. */
+    public void setChildTicks(int ticks) {
+        childTicks = ticks;
+        updateGrowth();
+    }
+
+    public void makeChild() {
+        childTicks = CHILD_TIME;
+        updateGrowth();
+    }
+
+    /** Groesse: Kinder starten bei gut der Haelfte und wachsen in einem Minecraft-Tag zur vollen Groesse. */
+    public float growth() {
+        if (childTicks <= 0) return 1.0F;
+        return 0.55F + 0.45F * (1.0F - childTicks / (float) CHILD_TIME);
+    }
+
+    private void updateGrowth() {
+        float want = settings.scale * growth();
+        if (Math.abs(this.entityData.get(DATA_SCALE) - want) > 0.004F) this.entityData.set(DATA_SCALE, want);
+    }
+
     // ------------------------------------------------------------------ Einstellungen
 
     /** Uebernimmt die Einstellungen (Name, Skin, Groesse, Leben ...) in den NPC. */
@@ -266,7 +351,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         this.entityData.set(DATA_SKIN, settings.skin);
         this.entityData.set(DATA_MODEL, (byte) settings.model);
         this.entityData.set(DATA_JOB, settings.job.ordinal());
-        this.entityData.set(DATA_SCALE, settings.scale);
+        this.entityData.set(DATA_SCALE, settings.scale * growth());
         this.entityData.set(DATA_PATH, settings.path.save());
         this.entityData.set(DATA_FLAGS, (byte) (settings.showStatus ? FLAG_SHOW_STATUS : 0));
         int color = NpcSettings.parseColor(settings.nameColor);
@@ -339,6 +424,13 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             }
         }
 
+        if (childTicks > 0) {
+            childTicks--;
+            if (childTicks % 100 == 0) updateGrowth();
+            if (childTicks == 0) de.nacedev.npcmod.social.Family.grewUp(this);
+        }
+        sprintJump();
+        if (this.tickCount % 20 == 0) de.nacedev.npcmod.util.NpcChunks.update(this, chunkHold);
         if (settings.job == NpcJob.PLAYER) {
             mind.tick();
             considerRetreat();
@@ -352,6 +444,49 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             this.heal(1.0F);
         }
         Gear.tick(this);
+    }
+
+    /**
+     * Wie ein Spieler: auf langen, geraden Strecken beim Rennen springen (Sprint-Springen ist schneller).
+     * Der Schwung kommt von Minecraft selbst (Sprung beim Rennen gibt einen Schub nach vorne).
+     */
+    private void sprintJump() {
+        if (sprintJumpDelay > 0) {
+            sprintJumpDelay--;
+            return;
+        }
+        if (!this.isSprinting() || !this.onGround() || this.isInWater() || this.isInLava() || this.isPassenger() || this.isSleeping()) return;
+        if (this.getDeltaMovement().horizontalDistanceSqr() < 0.15D * 0.15D) return;
+        net.minecraft.world.level.pathfinder.Path path = this.getNavigation().getPath();
+        if (path == null || path.isDone()) return;
+        int i = path.getNextNodeIndex();
+        if (path.getNodeCount() - i < 5) return;
+        int y = this.getBlockY();
+        for (int k = i; k < i + 4; k++) {
+            if (path.getNode(k).y != y) return;
+        }
+        net.minecraft.world.level.pathfinder.Node a = path.getNode(i), b = path.getNode(i + 3);
+        double dx = b.x - a.x, dz = b.z - a.z;
+        if (dx * dx + dz * dz < 6.0D) return;
+        for (int k = i - 1; k < i + 3; k++) {
+            BlockPos head = k < i ? this.blockPosition().above(2) : new BlockPos(path.getNode(k).x, y + 2, path.getNode(k).z);
+            if (!this.level().getBlockState(head).getCollisionShape(this.level(), head).isEmpty()) return;
+        }
+        this.getJumpControl().jump();
+        sprintJumpDelay = 3;
+    }
+
+    /** Wie ein Spieler: volle Eingabe nach vorne, das Tempo kommt nur aus dem Bewegungsattribut (sonst waeren NPCs viel zu schnell). */
+    @Override
+    public void setSpeed(float speed) {
+        super.setSpeed(speed);
+        if (speed > 0.0F) this.setZza(1.0F);
+    }
+
+    /** Steuerung in der Luft wie bei einem Spieler (beim Rennen etwas mehr). */
+    @Override
+    protected float getFlyingSpeed() {
+        return this.isSprinting() ? 0.026F : 0.02F;
     }
 
     private void pickUpNearbyItems() {
@@ -445,22 +580,50 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         return Component.literal("<").append(this.getDisplayName()).append("> ").append(Component.literal(text));
     }
 
-    /** Schreibt in den Chat wie ein Spieler (wenn Chat-Nachrichten an sind) und zeigt eine Sprechblase. */
+    /**
+     * Selbstgespraech: Sprechblase immer, im Chat aber nur fuer Spieler in der Naehe (Einstellung chatRange)
+     * und hoechstens alle paar Sekunden (chatPauseSeconds), damit der Chat nicht vollgespammt wird.
+     */
     public void chat(String text) {
         say(text);
-        if (!settings.chat) return;
-        MinecraftServer server = this.level().getServer();
-        if (server != null) server.getPlayerList().broadcastSystemMessage(chatLine(text), false);
+        if (!settings.chat || this.level().isClientSide) return;
+        long now = this.level().getGameTime();
+        if (now - lastSelfTalk < de.nacedev.npcmod.NpcConfig.chatPauseTicks()) return;
+        if (sendNear(chatLine(text), de.nacedev.npcmod.NpcConfig.chatRange())) lastSelfTalk = now;
     }
 
-    /** Wie {@link #chat}, aber nur fuer Spieler in der Naehe (Gespraeche zwischen NPCs). */
+    /** Antwort an einen bestimmten Spieler (der bekommt sie immer, Umstehende in 8 Bloecken lesen mit). */
+    public void chatTo(Player player, String text) {
+        say(text);
+        if (this.level().isClientSide) return;
+        Component line = chatLine(text);
+        player.sendSystemMessage(line);
+        if (!settings.chat) return;
+        for (Player p : this.level().players()) {
+            if (p != player && p.distanceToSqr(this) <= 64.0D) p.sendSystemMessage(line);
+        }
+    }
+
+    /**
+     * Wie {@link #chat}, aber ohne Pause (Gespraeche zwischen NPCs, Rufe). Gespraeche hoert man nur ganz nah
+     * (Einstellung talkRange), Rufe etwas weiter (hoechstens chatRange).
+     */
     public void chatNear(String text, double range) {
         say(text);
-        if (!settings.chat) return;
-        Component line = chatLine(text);
+        if (!settings.chat || this.level().isClientSide) return;
+        double r = range >= 40.0D ? de.nacedev.npcmod.NpcConfig.talkRange() : Math.min(range, de.nacedev.npcmod.NpcConfig.chatRange());
+        sendNear(chatLine(text), r);
+    }
+
+    private boolean sendNear(Component line, double range) {
+        boolean any = false;
         for (Player p : this.level().players()) {
-            if (p.distanceToSqr(this) <= range * range) p.sendSystemMessage(line);
+            if (p.distanceToSqr(this) <= range * range) {
+                p.sendSystemMessage(line);
+                any = true;
+            }
         }
+        return any;
     }
 
     public String fill(String text, Player player) {
@@ -626,7 +789,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         if (!this.level().isClientSide && settings.job == NpcJob.PLAYER && !source.is(DamageTypes.GENERIC_KILL) && !this.isRemoved()) {
             // Wie ein echter Spieler: Todesnachricht, alles fallen lassen, am Bett bzw. an der Heimat wieder auftauchen
             MinecraftServer server = this.level().getServer();
-            if (server != null && settings.chat) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);
+            if (server != null && settings.chat) sendNear(this.getCombatTracker().getDeathMessage(), de.nacedev.npcmod.NpcConfig.chatRange() * 2.0D);
             if (npcBrain().job() instanceof PlayerJob pj) pj.onDeath(this.blockPosition(), source);
             de.nacedev.npcmod.event.SocialEvents.onDeath(this, source);
             mind.analyzeDeath(source);
@@ -642,8 +805,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             return;
         }
         if (!this.level().isClientSide && settings.chat && (settings.job == NpcJob.PLAYER || settings.job == NpcJob.FOLLOW)) {
-            MinecraftServer server = this.level().getServer();
-            if (server != null) server.getPlayerList().broadcastSystemMessage(this.getCombatTracker().getDeathMessage(), false);
+            sendNear(this.getCombatTracker().getDeathMessage(), de.nacedev.npcmod.NpcConfig.chatRange() * 2.0D);
         }
         super.die(source);
     }
@@ -688,7 +850,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         Vec3 away = net.minecraft.world.entity.ai.util.DefaultRandomPos.getPosAway(this, 16, 7, t.position());
         if (away == null) return;
         this.setTarget(null);
-        this.getNavigation().moveTo(away.x, away.y, away.z, 1.25D);
+        this.getNavigation().moveTo(away.x, away.y, away.z, de.nacedev.npcmod.util.Mover.SPRINT);
         this.setSprinting(true);
         fleeTicks = 100;
         chatNear(pickLine(new String[]{"Rückzug! Ich bin zu schwer verletzt.", "Ich muss hier weg!", "Das wird mir zu gefährlich!"}), 32.0D);
@@ -783,6 +945,10 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         npcBrain().save(brainTag);
         tag.put("NpcBrain", brainTag);
         tag.put("NpcMind", mind.save());
+        tag.put("NpcPlaces", places.save());
+        if (aiBrain != null) tag.put("NpcAi", aiBrain.save());
+        if (childTicks > 0) tag.putInt("NpcChild", childTicks);
+        tag.put("NpcChunks", chunkHold.save());
     }
 
     @Override
@@ -795,11 +961,25 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         homeYaw = tag.getFloat("NpcHomeYaw");
         npcBrain().load(tag.getCompound("NpcBrain"));
         if (tag.contains("NpcMind", Tag.TAG_COMPOUND)) mind.load(tag.getCompound("NpcMind"));
+        if (tag.contains("NpcPlaces", Tag.TAG_COMPOUND)) places.load(tag.getCompound("NpcPlaces"));
+        if (tag.contains("NpcAi", Tag.TAG_COMPOUND)) {
+            aiBrain = new de.nacedev.npcmod.ai.Brain(this.random);
+            aiBrain.load(tag.getCompound("NpcAi"));
+        }
+        childTicks = tag.getInt("NpcChild");
+        chunkHold.load(tag.getCompound("NpcChunks"));
+        // NPCs aus aelteren Versionen waren viel zu schnell: Tempo auf Spielerwert setzen
+        AttributeInstance speed = this.getAttribute(Attributes.MOVEMENT_SPEED);
+        if (speed != null && speed.getBaseValue() != PLAYER_SPEED) speed.setBaseValue(PLAYER_SPEED);
         if (this.level() instanceof ServerLevel) applySettings(false);
     }
 
     @Override
     public void remove(RemovalReason reason) {
+        // Wird der NPC entfernt oder wechselt die Dimension: gehaltene Chunks freigeben
+        if (!this.level().isClientSide && (reason.shouldDestroy() || reason == RemovalReason.CHANGED_DIMENSION)) {
+            de.nacedev.npcmod.util.NpcChunks.release(this, chunkHold);
+        }
         // Endgueltig weg (getoetet oder entfernt): aus seinem Buendnis austragen
         if (!this.level().isClientSide && reason.shouldDestroy() && this.level().getServer() != null) {
             de.nacedev.npcmod.social.AllianceData data = de.nacedev.npcmod.social.AllianceData.get(this.level().getServer());
@@ -820,6 +1000,10 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         tag.remove("NpcInventory");
         tag.remove("NpcBrain");
         tag.remove("NpcMind");
+        tag.remove("NpcAi");
+        tag.remove("NpcChild");
+        tag.remove("NpcPlaces");
+        tag.remove("NpcChunks");
         tag.remove("ArmorItems");
         tag.remove("HandItems");
         copy.readAdditionalSaveData(tag);

@@ -41,7 +41,7 @@ public class NpcCombatGoal extends Goal {
     @Override
     public boolean canUse() {
         LivingEntity t = npc.getTarget();
-        return t != null && t.isAlive() && !npc.isTalking() && !npc.isFleeing() && valid(t);
+        return t != null && t.isAlive() && !npc.isTalking() && !npc.isFleeing() && !npc.isChild() && valid(t);
     }
 
     @Override

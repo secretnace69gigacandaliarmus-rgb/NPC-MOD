@@ -28,10 +28,14 @@ public final class NpcMod {
         modBus.addListener(ModEntities::onAttributes);
         modBus.addListener(ModItems::onBuildTabs);
         modBus.addListener(this::commonSetup);
+        net.minecraftforge.fml.ModLoadingContext.get().registerConfig(net.minecraftforge.fml.config.ModConfig.Type.COMMON, NpcConfig.SPEC);
         LOGGER.info("NPC-Mod geladen");
     }
 
     private void commonSetup(FMLCommonSetupEvent event) {
         event.enqueueWork(NpcNetwork::register);
+        // Gehaltene Chunks der Spieler-NPCs nach einem Neustart behalten (die NPCs spielen weiter)
+        net.minecraftforge.common.world.ForgeChunkManager.setForcedChunkLoadingCallback(MODID, (level, helper) -> {
+        });
     }
 }

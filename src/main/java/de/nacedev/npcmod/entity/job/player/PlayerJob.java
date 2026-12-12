@@ -1,5 +1,6 @@
 package de.nacedev.npcmod.entity.job.player;
 
+import de.nacedev.npcmod.ai.Skill;
 import de.nacedev.npcmod.entity.NpcEntity;
 import de.nacedev.npcmod.entity.job.ItemCollector;
 import de.nacedev.npcmod.entity.job.Job;
@@ -229,6 +230,14 @@ public class PlayerJob extends Job {
 
     public void onDeath(BlockPos pos, net.minecraft.world.damagesource.DamageSource source) {
         long now = npc.level().getGameTime();
+        // Tod = grosse Strafe fuer das, was er gerade gemacht hat (Ende einer "Runde" wie beim KI-Training)
+        de.nacedev.npcmod.ai.Brain brain = npc.aiBrain();
+        brain.reward(-6.0F, "gestorben");
+        if (skill != null) {
+            brain.finish(senses(), allowedSkills(), true, now, npc.getRandom());
+            skill = null;
+        }
+        npc.places().remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.DEATH, pos, npc.level().dimension(), now);
         if (now - firstRecentDeath > 6000L) {
             firstRecentDeath = now;
             recentDeaths = 0;
@@ -392,7 +401,7 @@ public class PlayerJob extends Job {
         return Inv.findSlot(npc.getInventory(), s -> s.getItem() instanceof ArmorItem a && a.getEquipmentSlot() == slot) >= 0;
     }
 
-    private int ironArmorPieces() {
+    int ironArmorPieces() {
         int n = 0;
         for (EquipmentSlot slot : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
             ItemStack s = npc.getItemBySlot(slot);
@@ -401,19 +410,19 @@ public class PlayerJob extends Job {
         return n;
     }
 
-    private boolean hasFood() {
+    boolean hasFood() {
         return count(s -> PlayerSteps.isFood(s, npc)) > 0;
     }
 
-    private boolean hasTable() {
+    boolean hasTable() {
         return (baseTable != null && level().getBlockState(baseTable).is(Blocks.CRAFTING_TABLE)) || has(Items.CRAFTING_TABLE);
     }
 
-    private boolean hasFurnace() {
+    boolean hasFurnace() {
         return (baseFurnace != null && level().getBlockState(baseFurnace).getBlock() instanceof FurnaceBlock) || has(Items.FURNACE);
     }
 
-    private boolean chestOk() {
+    boolean chestOk() {
         return baseChest != null && level().getBlockState(baseChest).getBlock() instanceof ChestBlock;
     }
 
@@ -455,46 +464,99 @@ public class PlayerJob extends Job {
 
     // ------------------------------------------------------------------ Ablauf
 
+    /** Faehigkeit des laufenden Schritts (null = Reflex wie Essen oder Schlafen, darueber wird nicht gelernt). */
+    @Nullable
+    private Skill skill;
+    private float wealthAtStart;
+    private String lastChoice = "";
+    /** Waechter: merkt, wenn ein Schritt nicht mehr vorankommt. */
+    private long stepStart;
+    private BlockPos watchPos = BlockPos.ZERO;
+    private int watchWork;
+    private int watchItems;
+    private int watchStill;
+    /** Wie schoen das eigene Haus ist (0..100, -1 = noch nicht angesehen). */
+    int beauty = -1;
+    String beautyFlaws = "";
+    long beautyCheckedAt;
+    /** Wie hoch die eigenen Ansprueche an das Aussehen sind. */
+    int ambition() {
+        de.nacedev.npcmod.social.Personality t = npc.mind().traits;
+        return 45 + Math.round(30.0F * t.sociability + 15.0F * (1.0F - t.greed));
+    }
+
     @Override
     public void tick() {
         // Gelernte Vorsicht beim Graben
         de.nacedev.npcmod.social.Experience xp = npc.mind().xp;
         mine.noBridges = xp.cautionFall >= 0.5F;
         mine.lavaRadius = xp.cautionLava >= 0.4F ? 2 : 1;
+        long now = level().getGameTime();
+        if (now % 100L == 0L) npc.aiBrain().tickDay(level().getDayTime() / 24000L);
         if (pausedAt != 0L) {
-            long away = level().getGameTime() - pausedAt;
+            long away = now - pausedAt;
             pausedAt = 0L;
             if (current != null && (away < 0L || away > 600L)) {
                 current.abort();
                 current = null;
+                endSkill(Step.FAILED);
             }
         }
         chatter();
         if (npc.isSleeping()) {
             if (!level().isNight()) {
                 npc.stopSleeping();
-                chatMaybe(pick(new String[]{"Guten Morgen!", "Ausgeschlafen. Weiter geht's!", "Morgen! Heute finde ich Diamanten."}));
+                chatMaybe(pick(new String[]{"Guten Morgen!", "Ausgeschlafen. Weiter geht's!", "Morgen! Heute schaffen wir was."}));
             } else {
                 status("Schläft");
                 return;
             }
         }
+        if (npc.isChild()) {
+            childLife();
+            return;
+        }
         if (current != null) {
             int r = current.tick();
-            if (r == Step.RUNNING) return;
+            if (r == Step.RUNNING) {
+                if (!watchdog(now)) return;
+                remember(current.name() + " hing fest");
+                current.abort();
+                npc.reward(-1.0F, "kam nicht weiter");
+                r = Step.FAILED;
+            }
             finished(current, r);
+            endSkill(r);
             current = null;
             return;
         }
         if (--think > 0) return;
         think = 10;
-        current = npc.level().dimension() == Level.NETHER ? decideNether() : decideOverworld();
+        current = decide();
         if (current == null) {
             status(goal);
-            if (!mover.isStuck()) mover.stand(home(), false);
+            mover.stand(home(), false);
         } else {
             goal = current.name();
+            stepStart = now;
+            watchStill = 0;
+            watchPos = npc.blockPosition();
         }
+    }
+
+    /** Stillstand erkennen: zwei Minuten ohne Bewegung, ohne Arbeit am Block und ohne neue Sachen = haengt fest. */
+    private boolean watchdog(long now) {
+        if ((now - stepStart) % 600L != 599L) return false;
+        if (current instanceof PlayerSteps.Sleep || current instanceof SocialSteps.Shelter || current instanceof SmeltStep
+                || current instanceof SocialSteps.Talk || current instanceof DragonSteps.OpenEndPortal o && o.waiting()) return now - stepStart > 24000L;
+        int work = worker.broken + worker.placed + mover.freedCount;
+        int items = Inv.countAll(npc, s -> true);
+        boolean still = npc.blockPosition().distSqr(watchPos) < 4.0D && work == watchWork && items == watchItems;
+        watchPos = npc.blockPosition();
+        watchWork = work;
+        watchItems = items;
+        watchStill = still ? watchStill + 1 : 0;
+        return watchStill >= 4 || now - stepStart > 36000L;
     }
 
     private void remember(String what) {
@@ -522,7 +584,7 @@ public class PlayerJob extends Job {
         if (result == Step.FAILED) {
             failures++;
             if (failures > 3) {
-                think = 200;
+                think = 100;
                 failures = 0;
             }
         } else {
@@ -533,63 +595,174 @@ public class PlayerJob extends Job {
             if (result == Step.DONE && hb.done()) {
                 houseBuilt = true;
                 milestone("house", "Mein Haus ist fertig! Kommt mich besuchen bei " + hb.origin.toShortString() + ".");
+                npc.reward(4.0F, "Haus fertig");
             } else if (!hb.missing.isEmpty()) {
                 chatMaybe("Mir fehlen " + hb.missing + " für mein Haus. Ich hole mehr.");
             }
         }
         if (step instanceof CraftStep cs && cs.crafted > 0) onCrafted();
         if (step instanceof PlayerSteps.Deposit) npc.mind().recordOwnChest();
-        if (step instanceof PlayerSteps.BuildPortal && portalBuilt) milestone("portal", "Das Netherportal steht! Gleich geht's los.");
+        if (step instanceof PlayerSteps.BuildPortal && portalBuilt) {
+            milestone("portal", "Das Netherportal steht! Gleich geht's los.");
+            npc.reward(4.0F, "Netherportal gebaut");
+        }
     }
 
     private void onCrafted() {
         int pick = pickTier();
-        if (pick >= 0) milestone("wpick", "Meine erste Spitzhacke!");
-        if (pick >= 1) milestone("spick", "Steinwerkzeuge sind fertig.");
-        if (pick >= 2) milestone("ipick", "Eisenspitzhacke! Jetzt kann ich nach Diamanten suchen.");
-        if (pick >= 3) milestone("dpick", "Diamantspitzhacke!!! Jetzt fehlt nur noch Obsidian.");
-        if (ironArmorPieces() >= 4) milestone("armor", "Volle Eisenrüstung! Mir kann keiner was.");
+        if (pick >= 0 && milestones.add("wpick")) {
+            npc.chat("Meine erste Spitzhacke!");
+            npc.reward(1.0F, "erste Spitzhacke");
+        }
+        if (pick >= 1 && milestones.add("spick")) {
+            npc.chat("Steinwerkzeuge sind fertig.");
+            npc.reward(1.5F, "Steinwerkzeug");
+        }
+        if (pick >= 2 && milestones.add("ipick")) {
+            npc.chat("Eisenspitzhacke! Jetzt kann ich nach Diamanten suchen.");
+            npc.reward(2.5F, "Eisenspitzhacke");
+        }
+        if (pick >= 3 && milestones.add("dpick")) {
+            npc.chat("Diamantspitzhacke!!! Jetzt fehlt nur noch Obsidian.");
+            npc.reward(4.0F, "Diamantspitzhacke");
+        }
+        if (ironArmorPieces() >= 4 && milestones.add("armor")) {
+            npc.chat("Volle Rüstung! Mir kann keiner was.");
+            npc.reward(3.0F, "volle Rüstung");
+        }
+        if (count(s -> s.is(Items.ENDER_EYE)) > 0 && milestones.add("eye")) {
+            teamReward(3.0F, "erstes Enderauge");
+            npc.chat("Mein erstes Enderauge! Damit finden wir die Festung.");
+        }
     }
 
+    /** Belohnung fuer mich und (halb so viel) fuer mein ganzes Team - Teamgeist. */
+    void teamReward(float r, String why) {
+        npc.reward(r, why);
+        de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
+        if (a == null) return;
+        for (java.util.UUID id : a.members.keySet()) {
+            if (id.equals(npc.getUUID())) continue;
+            LivingEntity e = de.nacedev.npcmod.social.SocialWorld.find(level(), id);
+            if (e instanceof NpcEntity n) n.reward(r * 0.5F, "Team: " + why);
+        }
+    }
+
+    // ------------------------------------------------------------------ Entscheiden
+
     @Nullable
-    private Step decideOverworld() {
+    private Step decide() {
+        net.minecraft.resources.ResourceKey<Level> dim = level().dimension();
+        Step reflex = dim == Level.NETHER ? reflexNether() : dim == Level.END ? reflexEnd() : reflexOverworld();
+        if (reflex != null) {
+            skill = null;
+            return reflex;
+        }
+        if (debugSocialOnly) {
+            Step s = socialStep();
+            skill = null;
+            return s;
+        }
+        if (debugForce != null) {
+            Step s = make(debugForce);
+            if (s != null) {
+                npc.aiBrain().begin(debugForce.ordinal(), senses(), level().getGameTime());
+                skill = debugForce;
+                wealthAtStart = de.nacedev.npcmod.ai.Economy.wealth(npc);
+            }
+            return s;
+        }
+        return deliberate();
+    }
+
+    /**
+     * Das Gehirn waehlt eine Faehigkeit. Moeglich ist nur, was gerade geht (wie bei einem Spieler, der ohne
+     * Spitzhacke keinen Stein abbauen kann). Was davon am meisten bringt, hat der NPC aus Erfahrung gelernt.
+     */
+    @Nullable
+    private Step deliberate() {
+        de.nacedev.npcmod.ai.Brain brain = npc.aiBrain();
+        long now = level().getGameTime();
+        float[] s = senses();
+        boolean[] ok = allowedSkills();
+        float[] inst = instinct(ok);
+        int a = brain.choose(s, ok, inst, npc.getRandom());
+        if (a < 0) return null;
+        Step step = make(Skill.byIndex(a));
+        if (step == null) {
+            // Ging doch nicht: daraus lernen, dann dem Instinkt folgen
+            brain.begin(a, s, now);
+            brain.reward(-0.3F, null);
+            brain.finish(s, ok, false, now, npc.getRandom());
+            ok[a] = false;
+            a = -1;
+            float best = 0.0F;
+            for (int i = 0; i < ok.length; i++) {
+                if (ok[i] && inst[i] > best) {
+                    best = inst[i];
+                    a = i;
+                }
+            }
+            if (a < 0) return null;
+            step = make(Skill.byIndex(a));
+            if (step == null) return null;
+            brain.lastWhy = "Instinkt";
+        }
+        brain.begin(a, s, now);
+        skill = Skill.byIndex(a);
+        wealthAtStart = de.nacedev.npcmod.ai.Economy.wealth(npc);
+        lastChoice = skill.title + " (" + brain.lastWhy + ")";
+        return step;
+    }
+
+    /** Aufgabe vorbei: Belohnung abrechnen und lernen. */
+    private void endSkill(int result) {
+        if (skill == null) return;
+        de.nacedev.npcmod.ai.Brain brain = npc.aiBrain();
+        float dw = de.nacedev.npcmod.ai.Economy.wealth(npc) - wealthAtStart;
+        brain.reward(net.minecraft.util.Mth.clamp(dw * 0.03F, -3.0F, 3.0F), dw >= 30.0F ? "reicher geworden" : dw <= -30.0F ? "Sachen verloren" : null);
+        if (result == Step.DONE) brain.reward(0.2F, null);
+        else brain.reward(-0.4F, skill.title + " ging schief");
+        brain.finish(senses(), allowedSkills(), false, level().getGameTime(), npc.getRandom());
+        skill = null;
+        if (brain.decisions % 25 == 0 && level().getServer() != null) de.nacedev.npcmod.ai.WorldMind.get(level().getServer()).contribute(brain);
+    }
+
+    // ------------------------------------------------------------------ Reflexe (werden nicht gelernt)
+
+    @Nullable
+    private Step reflexOverworld() {
         ServerLevel level = level();
         long now = level.getGameTime();
         if (netherPortal != null) {
             netherTrips++;
             lastNetherTrip = now;
             netherPortal = null;
-            npc.chat(pick(new String[]{"Zurück aus dem Nether! Das war heiß.", "Wieder in der Oberwelt. Der Nether ist verrückt!", "Puh, zurück. Schaut mal, was ich mitgebracht habe!"}));
+            npc.chat(pick(new String[]{"Zurück aus dem Nether! Das war heiß.", "Wieder in der Oberwelt.", "Puh, zurück. Schaut mal, was ich mitgebracht habe!"}));
         }
         // Zu den Verbuendeten ziehen (wer treu und gesellig ist)
         BlockPos moveTo = npc.mind().settleTarget(base());
         if (moveTo != null) relocate(moveTo);
-        // 0) Gesundheit
         de.nacedev.npcmod.social.Experience xp = npc.mind().xp;
         if (npc.getHealth() < npc.getMaxHealth() * xp.eatAt && hasFood()) return new PlayerSteps.Eat(this);
-        // 1) Nachts schlafen
         if (level.isNight() && bedPos != null && level.getBlockState(bedPos).getBlock() instanceof BedBlock
-                && npc.blockPosition().distSqr(bedPos) < 64 * 64) {
+                && npc.blockPosition().distSqr(bedPos) < 64 * 64 && !wantsNightHunt()) {
             return new PlayerSteps.Sleep(this, bedPos);
         }
-        // 1b) Gelernt: nachts nicht draussen herumlaufen
-        if (level.isNight() && xp.cautionNight >= 0.35F && houseBuilt && houseOrigin != null
+        if (level.isNight() && xp.cautionNight >= 0.35F && houseBuilt && houseOrigin != null && !wantsNightHunt()
                 && npc.blockPosition().distSqr(houseOrigin) < 96 * 96 && npc.getBlockY() >= houseOrigin.getY() - 3) {
             return new SocialSteps.Shelter(this, houseOrigin.offset(HouseBuilder.SIZE / 2, 0, HouseBuilder.SIZE / 2));
         }
-        // 1c) Gelernt: nach einem Tod in Lava immer einen Wassereimer dabeihaben
         if (xp.cautionLava >= 0.4F && has(Items.BUCKET) && !has(Items.WATER_BUCKET) && now - lastBucketTry > 6000L) {
             lastBucketTry = now;
             return new PlayerSteps.FillBucket(this);
         }
-        // 2) Nach dem Tod: Ausruestung aus der Kiste holen
         if (respawned && chestOk()) {
             respawned = false;
             return new PlayerSteps.Deposit(this, baseChest,
                     s -> s.getItem() instanceof TieredItem || s.getItem() instanceof ArmorItem || PlayerSteps.isFood(s, npc));
         }
         respawned = false;
-        // 2b) Nach dem Tod: zur Todesstelle laufen und die Sachen einsammeln (wie ein Spieler)
         if (deathPos != null) {
             BlockPos d = deathPos;
             deathPos = null;
@@ -598,152 +771,659 @@ public class PlayerJob extends Job {
                 return new PlayerSteps.Recover(this, d);
             }
         }
-        // 3) Platz im Inventar
         if (Inv.freeSlots(npc.getInventory()) <= 3) {
             dropJunk();
             if (Inv.freeSlots(npc.getInventory()) <= 3 && chestOk()) return new PlayerSteps.Deposit(this, baseChest, null);
         }
-        // 3b) Eigenes Sozialleben
-        Step social = socialStep();
-        if (social != null) return social;
-        if (debugSocialOnly) return null;
-        // 4) Schnelles Craften ohne Werkbank
         quickCraft();
         if (!hasTable() && count(s -> s.is(ItemTags.PLANKS)) >= 4) return new CraftStep(this, Recipes.CRAFTING_TABLE, 1);
-        Recipes.Recipe r = nextCraft();
-        if (r != null && hasTable()) return new CraftStep(this, r, 1);
-        // 5) Schmelzen
-        if (count(s -> s.is(Items.RAW_IRON)) >= 3 && hasFurnace() && hasFuel()) return new SmeltStep(this, s -> s.is(Items.RAW_IRON), "Eisen");
-        if (count(PlayerJob::isRawMeat) >= 4 && hasFurnace() && hasFuel() && count(s -> PlayerSteps.isFood(s, npc) && !isRawMeat(s)) < 6) {
-            return new SmeltStep(this, PlayerJob::isRawMeat, "Fleisch");
-        }
-        // 6) Essen besorgen
-        if (!hasFood() && npc.getHealth() < npc.getMaxHealth()) {
-            LivingEntity prey = findPrey(false);
-            if (prey != null) return new PlayerSteps.Hunt(this, prey);
-        }
-        // 7) Fortschritt
-        int pick = pickTier();
-        int logs = count(s -> s.is(ItemTags.LOGS));
-        int planks = count(s -> s.is(ItemTags.PLANKS));
-        int cobble = count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS));
-        if (pick < 0) {
-            if (logs * 4 + planks < 12) return new PlayerSteps.GatherWood(this, 1);
-            return null;
-        }
-        if (pick == 0 || cobble < 3 && pick < 1) {
-            if (cobble < 12) return new PlayerSteps.Mine(this, Math.max(level.getMinBuildHeight() + 8, home().getY() - 8),
-                    () -> count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS)) >= 20, "Baut Stein ab", false);
-        }
-        if (pick <= 1 && count(s -> s.is(Items.STICK)) < 2 && logs + planks == 0) return new PlayerSteps.GatherWood(this, 1);
-        // Eisen fuer Werkzeug und Ruestung
-        int ironNeed = ironStillNeeded();
-        int ironHave = count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON));
-        if (pick >= 1 && ironNeed > 0 && ironHave < Math.min(ironNeed, 24)) {
-            if (!hasFurnace() && cobble < 8) {
-                // braucht erst Bruchstein fuer den Ofen
-            }
-            int need = Math.min(ironNeed, 24);
-            return new PlayerSteps.Mine(this, 16, () -> count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON)) >= need
-                    && count(s -> s.is(ItemTags.COALS)) >= 4, "Sucht Eisen (Y 16)", false);
-        }
-        // Haus bauen
-        if (!houseBuilt && pick >= 1 && now >= noHouseSiteUntil) {
-            if (houseOrigin == null) {
-                BlockPos center = settleCenter();
-                houseOrigin = HouseBuilder.findSite(level, center, center.equals(home()) ? home() : center);
-                if (houseOrigin == null) {
-                    noHouseSiteUntil = now + 12000;
-                    chatMaybe("Hier ist kein guter Platz für ein Haus...");
-                }
-            }
-            if (houseOrigin != null) {
-                HouseBuilder hb = new HouseBuilder(this, houseOrigin, houseIndex);
-                if (hb.done()) {
-                    houseBuilt = true;
-                } else {
-                    int wallNeed = hb.wallBlocksLeft() + 8;
-                    int roofNeed = hb.roofBlocksLeft() + 12;
-                    if (count(HouseBuilder::isWallMaterial) < wallNeed) {
-                        return new PlayerSteps.Mine(this, Math.max(level.getMinBuildHeight() + 8, Math.min(16, home().getY() - 8)),
-                                () -> count(HouseBuilder::isWallMaterial) >= wallNeed, "Sammelt Stein für sein Haus", false);
-                    }
-                    if (planks + logs * 4 < roofNeed) return new PlayerSteps.GatherWood(this, 3);
-                    if (planks < roofNeed && logs > 0) Recipes.makePlanks(npc, Math.min(logs, (roofNeed - planks + 3) / 4));
-                    if (!has(Items.OAK_DOOR) && !hasAnyDoor() && count(s -> s.is(ItemTags.PLANKS)) >= 6) return new CraftStep(this, Recipes.DOOR, 1);
-                    if (!has(Items.CHEST) && !chestOk() && count(s -> s.is(ItemTags.PLANKS)) >= 8 + roofNeed / 2) return new CraftStep(this, Recipes.CHEST, 1);
-                    if (count(s -> s.is(ItemTags.WOOL)) < 3 && !has(Items.WHITE_BED) && bedPos == null) {
-                        LivingEntity sheep = findPrey(true);
-                        if (sheep != null) return new PlayerSteps.Hunt(this, sheep);
-                    }
-                    return hb;
-                }
-            }
-        }
-        // Diamanten
-        if (pick == 2) {
-            return new PlayerSteps.Mine(this, -54, () -> count(s -> s.is(Tags.Items.GEMS_DIAMOND)) >= 3, "Sucht Diamanten (Y -54)", false);
-        }
-        // Nether
-        if (pick >= 3 && (netherTrips == 0 || now - lastNetherTrip > 36000L)) {
-            if (!portalBuilt) {
-                if (count(s -> s.is(Items.OBSIDIAN)) < 10) {
-                    if (!has(Items.WATER_BUCKET)) {
-                        if (has(Items.BUCKET)) return new PlayerSteps.FillBucket(this);
-                        if (count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON)) < 3) {
-                            return new PlayerSteps.Mine(this, 16, () -> count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON)) >= 3,
-                                    "Sucht Eisen für einen Eimer", false);
-                        }
-                        return null;
-                    }
-                    return new PlayerSteps.Mine(this, -54, () -> count(s -> s.is(Items.OBSIDIAN)) >= 10, "Macht Obsidian (Lava + Wasser)", true);
-                }
-                if (!has(Items.FLINT_AND_STEEL)) {
-                    if (count(s -> s.is(Items.FLINT)) == 0) {
-                        if (count(s -> s.is(Items.GRAVEL)) > 0) return new PlayerSteps.Flint(this);
-                        return new PlayerSteps.Mine(this, Math.max(-50, mine.targetY), () -> count(s -> s.is(Items.GRAVEL)) >= 3 || count(s -> s.is(Items.FLINT)) > 0,
-                                "Sucht Kies für Feuerstein", false);
-                    }
-                    if (count(s -> s.is(Tags.Items.INGOTS_IRON)) == 0) return null;
-                    return new CraftStep(this, Recipes.FLINT_AND_STEEL, 1);
-                }
-                if (portalBase == null) portalBase = PlayerSteps.BuildPortal.findSite(level, base().offset(HouseBuilder.SIZE / 2 - 1, 0, -6));
-                if (portalBase == null) portalBase = PlayerSteps.BuildPortal.findSite(level, home());
-                if (portalBase == null) return null;
-                return new PlayerSteps.BuildPortal(this, portalBase);
-            }
-            if (portalBase != null) {
-                npc.chat(pick(new String[]{"Ich gehe jetzt in den Nether. Wünscht mir Glück!", "Auf in den Nether!", "Bis gleich, ich bin im Nether."}));
-                return new PlayerSteps.EnterPortal(this, portalBase);
-            }
-        }
-        // Freizeit
-        int roll = npc.getRandom().nextInt(4);
-        if (roll == 0 && logs < 32) return new PlayerSteps.GatherWood(this, 1);
-        if (roll == 1 && pick >= 2) {
-            int d = count(s -> s.is(Tags.Items.GEMS_DIAMOND));
-            return new PlayerSteps.Mine(this, -54, () -> count(s -> s.is(Tags.Items.GEMS_DIAMOND)) >= d + 2, "Sucht mehr Diamanten", false);
-        }
-        if (chestOk() && Inv.freeSlots(npc.getInventory()) < 12) return new PlayerSteps.Deposit(this, baseChest, null);
-        return new PlayerSteps.Stroll(this, base());
+        return null;
     }
 
     @Nullable
-    private Step decideNether() {
+    private Step reflexNether() {
         ServerLevel level = level();
         long now = level.getGameTime();
         if (netherPortal == null) {
             netherPortal = npc.blockPosition();
             netherSince = now;
-            milestone("nether", "Ich bin im Nether! Hier ist es ganz schön heiß.");
+            if (milestones.add("nether")) {
+                npc.chat("Ich bin im Nether! Hier ist es ganz schön heiß.");
+                teamReward(3.0F, "im Nether");
+            }
         }
-        boolean timeUp = now - netherSince > 3600L;
-        if (timeUp || npc.getHealth() < npc.getMaxHealth() * 0.5F || Inv.freeSlots(npc.getInventory()) <= 2) {
+        boolean timeUp = now - netherSince > 12000L;
+        if (timeUp || npc.getHealth() < npc.getMaxHealth() * 0.4F || Inv.freeSlots(npc.getInventory()) <= 2) {
             if (timeUp) chatMaybe("Genug Nether für heute. Ich gehe zurück.");
             return new PlayerSteps.EnterPortal(this, netherPortal);
         }
         if (npc.getHealth() < npc.getMaxHealth() * 0.7F && hasFood()) return new PlayerSteps.Eat(this);
-        return new PlayerSteps.NetherExplore(this, netherPortal);
+        return null;
+    }
+
+    boolean endVisited;
+    private boolean inEndNow;
+
+    @Nullable
+    private Step reflexEnd() {
+        if (!endVisited) {
+            endVisited = true;
+            teamReward(6.0F, "im End angekommen");
+            npc.chat("Wir sind im End! Jetzt holen wir uns den Drachen!");
+        }
+        inEndNow = true;
+        if (npc.getHealth() < npc.getMaxHealth() * 0.5F && hasFood()) return new PlayerSteps.Eat(this);
+        return null;
+    }
+
+    /** Nachts lieber Endermen jagen als schlafen (wenn noch Perlen fehlen und er sich das zutraut). */
+    private boolean wantsNightHunt() {
+        return dragonStage() >= 3 && eyesStillNeeded() > pearls() && swordTier() >= 2 && ironArmorPieces() >= 3
+                && npc.getHealth() > npc.getMaxHealth() * 0.7F;
+    }
+
+    // ------------------------------------------------------------------ Sinne
+
+    private static float log(int n, float scale) {
+        return (float) (Math.log1p(Math.max(0, n)) / Math.log1p(scale));
+    }
+
+    /** Was der NPC ueber seine Lage weiss - die Eingaben fuer sein neuronales Netz. */
+    float[] senses() {
+        float[] s = new float[de.nacedev.npcmod.ai.Brain.INPUTS];
+        ServerLevel level = level();
+        net.minecraft.resources.ResourceKey<Level> dim = level.dimension();
+        de.nacedev.npcmod.ai.WorldMind world = level.getServer() != null ? de.nacedev.npcmod.ai.WorldMind.get(level.getServer()) : null;
+        de.nacedev.npcmod.ai.WorldMind.Team team = team();
+        s[0] = 1.0F;
+        s[1] = npc.getHealth() / npc.getMaxHealth();
+        s[2] = level.isNight() ? 1.0F : 0.0F;
+        s[3] = dim == Level.OVERWORLD ? 1.0F : 0.0F;
+        s[4] = dim == Level.NETHER ? 1.0F : 0.0F;
+        s[5] = dim == Level.END ? 1.0F : 0.0F;
+        s[6] = (pickTier() + 1) / 5.0F;
+        s[7] = (swordTier() + 1) / 5.0F;
+        s[8] = ironArmorPieces() / 4.0F;
+        s[9] = log(count(st -> PlayerSteps.isFood(st, npc)), 16);
+        s[10] = log(count(st -> st.is(ItemTags.LOGS)) * 4 + count(st -> st.is(ItemTags.PLANKS)), 64);
+        s[11] = log(count(st -> st.is(ItemTags.STONE_CRAFTING_MATERIALS)), 64);
+        s[12] = log(count(st -> st.is(Tags.Items.INGOTS_IRON) || st.is(Items.RAW_IRON)), 24);
+        s[13] = log(count(st -> st.is(Tags.Items.GEMS_DIAMOND)), 8);
+        s[14] = Math.min(1.0F, count(st -> st.is(Items.OBSIDIAN)) / 10.0F);
+        s[15] = houseBuilt ? 1.0F : 0.0F;
+        s[16] = portalBuilt ? 1.0F : 0.0F;
+        s[17] = Inv.freeSlots(npc.getInventory()) / (float) npc.getInventory().getContainerSize();
+        s[18] = Math.min(1.0F, (rods() * 2 + powder()) / 12.0F);
+        s[19] = Math.min(1.0F, pearls() / 12.0F);
+        s[20] = Math.min(1.0F, eyes() / 12.0F);
+        s[21] = strongholdKnown() ? 1.0F : 0.0F;
+        s[22] = team.portalOpen ? 1.0F : 0.0F;
+        s[23] = world != null && world.dragonDefeated ? 1.0F : 0.0F;
+        de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
+        s[24] = a == null ? 0.0F : Math.min(1.0F, a.members.size() / 6.0F);
+        s[25] = log(npc.mind().taler, 200);
+        s[26] = beauty < 0 ? 0.0F : beauty / 100.0F;
+        s[27] = bedPos != null ? 1.0F : 0.0F;
+        s[28] = npc.mind().family.hasPartner() ? 1.0F : 0.0F;
+        s[29] = Math.min(1.0F, npc.mind().family.childIds.size() / 3.0F);
+        s[30] = npc.places().isBad(npc.blockPosition(), dim, level.getGameTime(), 12) ? 1.0F : 0.0F;
+        s[31] = Math.min(1.0F, level.getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, npc.getBoundingBox().inflate(16.0D)).size() / 4.0F);
+        s[32] = Math.min(1.0F, recentDeaths / 3.0F);
+        s[33] = Math.min(1.0F, npc.mind().friends().size() / 5.0F);
+        s[34] = de.nacedev.npcmod.util.Gear.hasBowAndArrows(npc) ? 1.0F : 0.0F;
+        s[35] = log(gold(), 16);
+        s[36] = Math.min(1.0F, team.townLevel / 4.0F);
+        s[37] = dim == Level.NETHER ? Math.min(1.0F, (level.getGameTime() - netherSince) / 12000.0F) : 0.0F;
+        s[38] = dragonStage() / 9.0F;
+        s[39] = failures / 4.0F;
+        return s;
+    }
+
+    // ------------------------------------------------------------------ Was gerade moeglich ist
+
+    boolean[] allowedSkills() {
+        boolean[] ok = new boolean[Skill.COUNT];
+        ServerLevel level = level();
+        net.minecraft.resources.ResourceKey<Level> dim = level.dimension();
+        int pick = pickTier();
+        if (dim == Level.NETHER) {
+            ok[Skill.BLAZE.ordinal()] = swordTier() >= 1 || de.nacedev.npcmod.util.Gear.hasBowAndArrows(npc);
+            ok[Skill.PEARL.ordinal()] = gold() >= 2;
+            ok[Skill.GOLD.ordinal()] = pick >= 0;
+            ok[Skill.EXPLORE.ordinal()] = true;
+            ok[Skill.RETURN.ordinal()] = netherPortal != null;
+            return ok;
+        }
+        if (dim == Level.END) {
+            ok[Skill.DRAGON.ordinal()] = !dragonDead();
+            ok[Skill.RETURN.ordinal()] = dragonDead();
+            return ok;
+        }
+        ok[Skill.WOOD.ordinal()] = true;
+        ok[Skill.STONE.ordinal()] = pick >= 0;
+        ok[Skill.IRON.ordinal()] = pick >= 1;
+        ok[Skill.DIAMOND.ordinal()] = pick >= 2;
+        ok[Skill.GOLD.ordinal()] = pick >= 2;
+        ok[Skill.CRAFT.ordinal()] = craftWanted() != null;
+        ok[Skill.SMELT.ordinal()] = smeltWanted() != null;
+        ok[Skill.FOOD.ordinal()] = count(st -> PlayerSteps.isFood(st, npc)) < 12 && findPrey(false) != null;
+        ok[Skill.HOUSE.ordinal()] = !houseBuilt && pick >= 1 && level.getGameTime() >= noHouseSiteUntil;
+        ok[Skill.BEAUTIFY.ordinal()] = houseBuilt && houseOrigin != null && (beauty < 0 || beauty < 95);
+        ok[Skill.STORE.ordinal()] = chestOk() && Inv.freeSlots(npc.getInventory()) < npc.getInventory().getContainerSize() - 6;
+        ok[Skill.SOCIAL.ordinal()] = npc.mind().socialAllowed() && npc.getHealth() >= npc.getMaxHealth() * 0.4F;
+        ok[Skill.TRADE.ordinal()] = marketPos() != null;
+        ok[Skill.FAMILY.ordinal()] = de.nacedev.npcmod.social.Family.partnerOf(npc) != null;
+        ok[Skill.PORTAL.ordinal()] = pick >= 3 && !portalBuilt;
+        ok[Skill.NETHER.ordinal()] = portalBuilt && portalBase != null && ironArmorPieces() >= 2;
+        ok[Skill.PEARL.ordinal()] = level.isNight() && swordTier() >= 1;
+        ok[Skill.EYES.ordinal()] = pearls() > 0 && rods() + powder() > 0;
+        ok[Skill.STRONGHOLD.ordinal()] = eyes() > 0 && !strongholdKnown();
+        ok[Skill.END.ordinal()] = !dragonDead() && endPortalKnown() && (team().portalOpen || eyes() > 0);
+        ok[Skill.ARCHERY.ordinal()] = pick >= 1 && !(has(Items.BOW) && count(st -> st.is(Items.ARROW)) >= 24);
+        ok[Skill.TOWN.ordinal()] = houseBuilt && townAllowed();
+        ok[Skill.EXPLORE.ordinal()] = true;
+        ok[Skill.RETURN.ordinal()] = npc.blockPosition().distSqr(home()) > 160 * 160;
+        return ok;
+    }
+
+    // ------------------------------------------------------------------ Instinkt (Startwissen, wird mit der Zeit unwichtiger)
+
+    private float[] instinct(boolean[] ok) {
+        float[] v = new float[Skill.COUNT];
+        Skill main = instinctSkill();
+        if (main != null && ok[main.ordinal()]) v[main.ordinal()] = 1.0F;
+        // Nebenbei sinnvolle Dinge
+        if (ok[Skill.SOCIAL.ordinal()]) v[Skill.SOCIAL.ordinal()] = Math.max(v[Skill.SOCIAL.ordinal()], 0.35F + 0.3F * npc.mind().traits.sociability);
+        if (ok[Skill.FAMILY.ordinal()] && de.nacedev.npcmod.social.Family.canHaveChild(npc, de.nacedev.npcmod.social.Family.partnerOf(npc))) {
+            v[Skill.FAMILY.ordinal()] = Math.max(v[Skill.FAMILY.ordinal()], 0.8F);
+        }
+        if (ok[Skill.BEAUTIFY.ordinal()] && beauty >= 0 && beauty < ambition()) v[Skill.BEAUTIFY.ordinal()] = Math.max(v[Skill.BEAUTIFY.ordinal()], 0.6F);
+        if (ok[Skill.TRADE.ordinal()] && hasSurplus()) v[Skill.TRADE.ordinal()] = Math.max(v[Skill.TRADE.ordinal()], 0.45F);
+        if (ok[Skill.TOWN.ordinal()]) v[Skill.TOWN.ordinal()] = Math.max(v[Skill.TOWN.ordinal()], 0.5F);
+        if (ok[Skill.EXPLORE.ordinal()]) v[Skill.EXPLORE.ordinal()] = Math.max(v[Skill.EXPLORE.ordinal()], 0.1F);
+        return v;
+    }
+
+    /** Was ein erfahrener Spieler jetzt tun wuerde (die alte, feste Reihenfolge - jetzt nur noch ein Rat). */
+    @Nullable
+    private Skill instinctSkill() {
+        ServerLevel level = level();
+        net.minecraft.resources.ResourceKey<Level> dim = level.dimension();
+        if (dim == Level.END) return dragonDead() ? Skill.RETURN : Skill.DRAGON;
+        if (dim == Level.NETHER) {
+            if (rods() * 2 + powder() < eyesStillNeeded()) return Skill.BLAZE;
+            if (pearls() < eyesStillNeeded() && gold() >= 4) return Skill.PEARL;
+            return Skill.RETURN;
+        }
+        if (craftWanted() != null) return Skill.CRAFT;
+        if (smeltWanted() != null) return Skill.SMELT;
+        if (!hasFood() && npc.getHealth() < npc.getMaxHealth() && findPrey(false) != null) return Skill.FOOD;
+        int pick = pickTier();
+        int logs = count(s -> s.is(ItemTags.LOGS));
+        int planks = count(s -> s.is(ItemTags.PLANKS));
+        int cobble = count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS));
+        if (pick < 0) return Skill.WOOD;
+        if ((pick == 0 || cobble < 3 && pick < 1) && cobble < 12) return Skill.STONE;
+        if (pick <= 1 && count(s -> s.is(Items.STICK)) < 2 && logs + planks == 0) return Skill.WOOD;
+        int ironNeed = ironStillNeeded();
+        int ironHave = count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON));
+        if (pick >= 1 && ironNeed > 0 && ironHave < Math.min(ironNeed, 24)) return Skill.IRON;
+        if (!houseBuilt && pick >= 1 && level.getGameTime() >= noHouseSiteUntil) return Skill.HOUSE;
+        if (pick == 2) return Skill.DIAMOND;
+        if (pick >= 3) {
+            Skill d = dragonInstinct();
+            if (d != null) return d;
+        }
+        if (houseBuilt && beauty >= 0 && beauty < ambition()) return Skill.BEAUTIFY;
+        if (townAllowed() && houseBuilt) return Skill.TOWN;
+        int roll = npc.getRandom().nextInt(4);
+        if (roll == 0 && logs < 32) return Skill.WOOD;
+        if (roll == 1 && pick >= 2) return Skill.DIAMOND;
+        if (chestOk() && Inv.freeSlots(npc.getInventory()) < 12) return Skill.STORE;
+        return Skill.EXPLORE;
+    }
+
+    /** Der Plan gegen den Ender-Drachen (so wuerde ihn ein Spieler angehen). */
+    @Nullable
+    private Skill dragonInstinct() {
+        de.nacedev.npcmod.ai.WorldMind.Team team = team();
+        if (dragonDead()) return null;
+        if (!portalBuilt) return Skill.PORTAL;
+        if (team.portalOpen) return Skill.END;
+        int need = eyesStillNeeded();
+        int eyes = eyes();
+        if (eyes > 0 && !strongholdKnown()) return Skill.STRONGHOLD;
+        int makeable = Math.min(pearls(), powder() + rods() * 2);
+        if (makeable > 0) return Skill.EYES;
+        if (endPortalKnown() && eyes > 0) return Skill.END;
+        if (rods() * 2 + powder() < need - eyes) return Skill.NETHER;
+        if (!(has(Items.BOW) && count(s -> s.is(Items.ARROW)) >= 16)) return Skill.ARCHERY;
+        if (pearls() < need - eyes) return level().isNight() ? Skill.PEARL : gold() >= 8 ? Skill.NETHER : Skill.GOLD;
+        return endPortalKnown() ? Skill.END : Skill.STRONGHOLD;
+    }
+
+    // ------------------------------------------------------------------ Faehigkeiten ausfuehren
+
+    @Nullable
+    private Step make(Skill sk) {
+        ServerLevel level = level();
+        int pick = pickTier();
+        switch (sk) {
+            case WOOD:
+                return new PlayerSteps.GatherWood(this, 2);
+            case STONE: {
+                int want = count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS)) + 24;
+                return new PlayerSteps.Mine(this, Math.max(level.getMinBuildHeight() + 8, home().getY() - 8),
+                        () -> count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS)) >= want, "Baut Stein ab", false);
+            }
+            case IRON: {
+                int need = Math.max(6, Math.min(ironStillNeeded(), 24));
+                int have = count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON));
+                int want = have + need;
+                return new PlayerSteps.Mine(this, 16, () -> count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON)) >= want
+                        && count(s -> s.is(ItemTags.COALS)) >= 4, "Sucht Eisen (Y 16)", false);
+            }
+            case DIAMOND: {
+                int d = count(s -> s.is(Tags.Items.GEMS_DIAMOND));
+                return new PlayerSteps.Mine(this, -54, () -> count(s -> s.is(Tags.Items.GEMS_DIAMOND)) >= Math.max(3, d + 2), "Sucht Diamanten (Y -54)", false);
+            }
+            case GOLD: {
+                if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.NetherExplore(this, netherPortal) : null;
+                int g = gold();
+                return new PlayerSteps.Mine(this, -20, () -> gold() >= g + 8, "Sucht Gold (Y -20)", false);
+            }
+            case CRAFT: {
+                Recipes.Recipe r = craftWanted();
+                if (r == null) return null;
+                if (r.table() && !hasTable()) return null;
+                return new CraftStep(this, r, 1);
+            }
+            case SMELT: {
+                Predicate<ItemStack> in = smeltWanted();
+                if (in == null) return null;
+                return new SmeltStep(this, in, smeltTitle);
+            }
+            case FOOD: {
+                LivingEntity prey = findPrey(false);
+                return prey == null ? null : new PlayerSteps.Hunt(this, prey);
+            }
+            case HOUSE:
+                return houseStep();
+            case BEAUTIFY:
+                return houseOrigin == null ? null : CivSteps.Beautify.create(this);
+            case STORE:
+                return chestOk() ? new PlayerSteps.Deposit(this, baseChest, null) : null;
+            case SOCIAL:
+                return socialStep();
+            case TRADE: {
+                BlockPos m = marketPos();
+                return m == null ? null : new CivSteps.Market(this, m);
+            }
+            case FAMILY: {
+                NpcEntity partner = de.nacedev.npcmod.social.Family.partnerOf(npc);
+                return partner == null ? null : new CivSteps.FamilyTime(this, partner);
+            }
+            case PORTAL:
+                return portalStep();
+            case NETHER:
+                if (portalBase == null) return null;
+                npc.chat(pick(new String[]{"Ich gehe in den Nether, Lohen jagen. Wünscht mir Glück!", "Auf in den Nether!", "Bis gleich, ich bin im Nether."}));
+                return new PlayerSteps.EnterPortal(this, portalBase);
+            case BLAZE:
+                return new DragonSteps.BlazeHunt(this);
+            case PEARL:
+                if (level.dimension() == Level.NETHER) return new DragonSteps.Barter(this);
+                return new DragonSteps.EndermanHunt(this);
+            case EYES:
+                return DragonSteps.craftEyes(this);
+            case STRONGHOLD:
+                return new DragonSteps.FindStronghold(this);
+            case END:
+                return new DragonSteps.OpenEndPortal(this);
+            case DRAGON:
+                return new DragonSteps.EndFight(this);
+            case ARCHERY:
+                return CivSteps.Archery.create(this);
+            case TOWN:
+                return CivSteps.BuildTown.create(this);
+            case EXPLORE:
+                if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.NetherExplore(this, netherPortal) : null;
+                return new CivSteps.Explore(this);
+            case RETURN:
+                if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.EnterPortal(this, netherPortal) : null;
+                if (level.dimension() == Level.END) return new DragonSteps.LeaveEnd(this);
+                return new CivSteps.Travel(this, home(), "Geht nach Hause");
+            default:
+                return null;
+        }
+    }
+
+    @Nullable
+    private Step houseStep() {
+        ServerLevel level = level();
+        long now = level.getGameTime();
+        if (houseOrigin == null) {
+            BlockPos center = settleCenter();
+            houseOrigin = HouseBuilder.findSite(level, center, center.equals(home()) ? home() : center);
+            if (houseOrigin == null) {
+                noHouseSiteUntil = now + 12000;
+                chatMaybe("Hier ist kein guter Platz für ein Haus...");
+                return null;
+            }
+        }
+        HouseBuilder hb = new HouseBuilder(this, houseOrigin, houseIndex);
+        if (hb.done()) {
+            houseBuilt = true;
+            return null;
+        }
+        int planks = count(s -> s.is(ItemTags.PLANKS));
+        int logs = count(s -> s.is(ItemTags.LOGS));
+        int wallNeed = hb.wallBlocksLeft() + 8;
+        int roofNeed = hb.roofBlocksLeft() + 12;
+        if (count(HouseBuilder::isWallMaterial) < wallNeed) {
+            return new PlayerSteps.Mine(this, Math.max(level.getMinBuildHeight() + 8, Math.min(16, home().getY() - 8)),
+                    () -> count(HouseBuilder::isWallMaterial) >= wallNeed, "Sammelt Stein für sein Haus", false);
+        }
+        if (planks + logs * 4 < roofNeed) return new PlayerSteps.GatherWood(this, 3);
+        if (planks < roofNeed && logs > 0) Recipes.makePlanks(npc, Math.min(logs, (roofNeed - planks + 3) / 4));
+        if (!has(Items.OAK_DOOR) && !hasAnyDoor() && count(s -> s.is(ItemTags.PLANKS)) >= 6) return new CraftStep(this, Recipes.DOOR, 1);
+        if (!has(Items.CHEST) && !chestOk() && count(s -> s.is(ItemTags.PLANKS)) >= 8 + roofNeed / 2) return new CraftStep(this, Recipes.CHEST, 1);
+        if (count(s -> s.is(ItemTags.WOOL)) < 3 && !has(Items.WHITE_BED) && bedPos == null) {
+            LivingEntity sheep = findPrey(true);
+            if (sheep != null) return new PlayerSteps.Hunt(this, sheep);
+        }
+        return hb;
+    }
+
+    @Nullable
+    private Step portalStep() {
+        ServerLevel level = level();
+        if (count(s -> s.is(Items.OBSIDIAN)) < 10) {
+            if (!has(Items.WATER_BUCKET)) {
+                if (has(Items.BUCKET)) return new PlayerSteps.FillBucket(this);
+                if (count(s -> s.is(Tags.Items.INGOTS_IRON)) >= 3 && hasTable()) return new CraftStep(this, Recipes.BUCKET, 1);
+                return new PlayerSteps.Mine(this, 16, () -> count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON)) >= 3,
+                        "Sucht Eisen für einen Eimer", false);
+            }
+            return new PlayerSteps.Mine(this, -54, () -> count(s -> s.is(Items.OBSIDIAN)) >= 10, "Macht Obsidian (Lava + Wasser)", true);
+        }
+        if (!has(Items.FLINT_AND_STEEL)) {
+            if (count(s -> s.is(Items.FLINT)) == 0) {
+                if (count(s -> s.is(Items.GRAVEL)) > 0) return new PlayerSteps.Flint(this);
+                return new PlayerSteps.Mine(this, Math.max(-50, mine.targetY), () -> count(s -> s.is(Items.GRAVEL)) >= 3 || count(s -> s.is(Items.FLINT)) > 0,
+                        "Sucht Kies für Feuerstein", false);
+            }
+            if (count(s -> s.is(Tags.Items.INGOTS_IRON)) == 0) return null;
+            return new CraftStep(this, Recipes.FLINT_AND_STEEL, 1);
+        }
+        if (portalBase == null) portalBase = PlayerSteps.BuildPortal.findSite(level, base().offset(HouseBuilder.SIZE / 2 - 1, 0, -6));
+        if (portalBase == null) portalBase = PlayerSteps.BuildPortal.findSite(level, home());
+        if (portalBase == null) return null;
+        return new PlayerSteps.BuildPortal(this, portalBase);
+    }
+
+    // ------------------------------------------------------------------ Kind sein
+
+    private int childThink;
+
+    /** Kinder spielen in der Naehe ihrer Eltern, schauen ihnen zu und lernen dabei. */
+    private void childLife() {
+        status("Spielt (Kind)");
+        de.nacedev.npcmod.social.Family f = npc.mind().family;
+        NpcEntity parent = null;
+        for (java.util.UUID id : f.parentIds) {
+            LivingEntity e = de.nacedev.npcmod.social.SocialWorld.find(level(), id);
+            if (e instanceof NpcEntity p && p.level() == npc.level()) {
+                parent = p;
+                break;
+            }
+        }
+        if (++childThink % 1200 == 0 && parent != null) {
+            // Zuschauen und nachmachen: Erfahrungen der Eltern uebernehmen
+            parent.aiBrain().teach(npc.aiBrain(), 8, npc.getRandom());
+            parent.places().tellTo(npc.places(), level().getGameTime());
+        }
+        if (parent != null && npc.distanceToSqr(parent) > 36.0D) {
+            mover.around(parent.blockPosition(), 3.0D, npc.distanceToSqr(parent) > 400.0D);
+        } else if (current == null || !(current instanceof PlayerSteps.Stroll)) {
+            current = new PlayerSteps.Stroll(this, parent != null ? parent.blockPosition() : home());
+        } else if (current.tick() != Step.RUNNING) {
+            current = null;
+        }
+    }
+
+    // ------------------------------------------------------------------ Hilfen fuer Ziele
+
+    int rods() {
+        return count(s -> s.is(Items.BLAZE_ROD));
+    }
+
+    int powder() {
+        return count(s -> s.is(Items.BLAZE_POWDER));
+    }
+
+    int pearls() {
+        return count(s -> s.is(Items.ENDER_PEARL));
+    }
+
+    int eyes() {
+        return count(s -> s.is(Items.ENDER_EYE));
+    }
+
+    int gold() {
+        return count(s -> s.is(Tags.Items.INGOTS_GOLD) || s.is(Items.RAW_GOLD));
+    }
+
+    /** Team-Fortschritt: das Buendnis, sonst der NPC allein. */
+    de.nacedev.npcmod.ai.WorldMind.Team team() {
+        de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
+        java.util.UUID id = a != null ? a.id : npc.getUUID();
+        if (level().getServer() == null) return new de.nacedev.npcmod.ai.WorldMind.Team();
+        return de.nacedev.npcmod.ai.WorldMind.get(level().getServer()).team(id);
+    }
+
+    boolean strongholdKnown() {
+        return team().stronghold != null || npc.places().knows(de.nacedev.npcmod.ai.PlaceMemory.Kind.STRONGHOLD)
+                || npc.places().knows(de.nacedev.npcmod.ai.PlaceMemory.Kind.END_PORTAL);
+    }
+
+    boolean endPortalKnown() {
+        return team().endPortal != null || npc.places().knows(de.nacedev.npcmod.ai.PlaceMemory.Kind.END_PORTAL);
+    }
+
+    /** Wie viele Enderaugen noch gebraucht werden (zum Suchen und fuer die leeren Rahmen). */
+    int eyesStillNeeded() {
+        de.nacedev.npcmod.ai.WorldMind.Team team = team();
+        if (team.portalOpen) return 0;
+        if (team.endPortal != null) return Math.max(0, team.framesMissing);
+        return 14;
+    }
+
+    /** Ist der Ender-Drache in dieser Welt schon besiegt? */
+    boolean dragonDead() {
+        return level().getServer() != null && de.nacedev.npcmod.ai.WorldMind.get(level().getServer()).dragonDefeated;
+    }
+
+    public void dragonHit(float amount) {
+        team().dragonDamage += amount;
+    }
+
+    public void markDragonDefeated() {
+        team().milestones.add("dragon");
+        milestones.add("dragon");
+    }
+
+    /** Fortschritt auf dem Weg zum Drachen (0..9). */
+    public int dragonStage() {
+        de.nacedev.npcmod.ai.WorldMind.Team team = team();
+        if (dragonDead()) return 9;
+        if (endVisited || team.milestones.contains("end")) return 8;
+        if (team.portalOpen) return 7;
+        if (strongholdKnown()) return 6;
+        if (eyes() >= 12) return 5;
+        if (pearls() + eyes() >= 12) return 4;
+        if (rods() * 2 + powder() + eyes() >= 12) return 3;
+        if (portalBuilt) return 2;
+        if (pickTier() >= 3) return 1;
+        return 0;
+    }
+
+    public String dragonStageText() {
+        String[] t = {"Ausrüstung sammeln", "Diamantwerkzeug fertig", "Netherportal gebaut", "Lohenruten gesammelt", "Enderperlen gesammelt",
+                "Enderaugen hergestellt", "Festung gefunden", "Endportal geöffnet", "Im End gewesen", "Drache besiegt!"};
+        int s = dragonStage();
+        return s + "/9 " + t[s];
+    }
+
+    private boolean townAllowed() {
+        if (level().getServer() == null) return false;
+        de.nacedev.npcmod.ai.WorldMind world = de.nacedev.npcmod.ai.WorldMind.get(level().getServer());
+        de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
+        // Nach dem Drachen gruendet jeder eine Zivilisation - groessere Buendnisse fangen schon vorher damit an
+        return world.dragonDefeated || a != null && a.members.size() >= 3;
+    }
+
+    /** Wo gehandelt wird: Stadtmitte, sonst Buendnisbasis. */
+    @Nullable
+    BlockPos marketPos() {
+        de.nacedev.npcmod.ai.WorldMind.Team team = team();
+        if (team.townCenter != null && level().dimension() == Level.OVERWORLD) return team.townCenter;
+        de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
+        if (a != null && a.base != null && level().dimension() == Level.OVERWORLD && a.members.size() >= 2) return a.base;
+        return null;
+    }
+
+    boolean hasSurplus() {
+        for (int i = 0; i < npc.getInventory().getContainerSize(); i++) {
+            ItemStack s = npc.getInventory().getItem(i);
+            if (!s.isEmpty() && s.getCount() > keepCount(s) + 8) return true;
+        }
+        return npc.mind().taler >= 20;
+    }
+
+    private String smeltTitle = "";
+
+    @Nullable
+    private Predicate<ItemStack> smeltWanted() {
+        if (!hasFurnace() || !hasFuel()) return null;
+        if (count(s -> s.is(Items.RAW_IRON)) >= 3) {
+            smeltTitle = "Eisen";
+            return s -> s.is(Items.RAW_IRON);
+        }
+        if (count(s -> s.is(Items.RAW_GOLD)) >= 3) {
+            smeltTitle = "Gold";
+            return s -> s.is(Items.RAW_GOLD);
+        }
+        if (count(PlayerJob::isRawMeat) >= 4 && count(s -> PlayerSteps.isFood(s, npc) && !isRawMeat(s)) < 6) {
+            smeltTitle = "Fleisch";
+            return PlayerJob::isRawMeat;
+        }
+        if (count(s -> s.is(Items.SAND)) >= 6 && houseBuilt && count(s -> s.is(Items.GLASS) || s.is(Items.GLASS_PANE)) < 8) {
+            smeltTitle = "Glas";
+            return s -> s.is(Items.SAND);
+        }
+        return null;
+    }
+
+    @Nullable
+    private Recipes.Recipe craftWanted() {
+        if (!hasTable()) return count(s -> s.is(ItemTags.PLANKS)) >= 4 || count(s -> s.is(ItemTags.LOGS)) > 0 ? Recipes.CRAFTING_TABLE : null;
+        Recipes.Recipe r = nextCraft();
+        if (r != null) return r;
+        if (pickTier() >= 2 && !has(Items.BOW) && count(s -> s.is(Items.STRING)) >= 3 && count(s -> s.is(Items.STICK)) >= 3 && Recipes.BOW.canCraft(npc)) return Recipes.BOW;
+        if (count(s -> s.is(Items.ARROW)) < 32 && Recipes.ARROWS.canCraft(npc)) return Recipes.ARROWS;
+        return null;
+    }
+
+    /** Eigenes Haus, Portal, Kisten und die Stadtmitte werden beim Befreien nie abgebaut. */
+    public boolean isProtected(BlockPos p) {
+        if (houseOrigin != null) {
+            int dx = p.getX() - houseOrigin.getX(), dy = p.getY() - houseOrigin.getY(), dz = p.getZ() - houseOrigin.getZ();
+            if (dx >= -2 && dx <= HouseBuilder.SIZE + 1 && dz >= -2 && dz <= HouseBuilder.SIZE + 1 && dy >= -1 && dy <= HouseBuilder.WALL_H + 2) return true;
+        }
+        if (portalBase != null && p.distSqr(portalBase) <= 16) return true;
+        de.nacedev.npcmod.ai.WorldMind.Team team = team();
+        if (team.townCenter != null && p.distSqr(team.townCenter) <= 12 * 12) return true;
+        return p.equals(baseChest) || p.equals(baseTable) || p.equals(baseFurnace) || p.equals(bedPos);
+    }
+
+    /** Alles ueber das lernende Gehirn fuer den Editor ("Gehirn"-Tab). */
+    public CompoundTag aiSummary() {
+        CompoundTag t = new CompoundTag();
+        de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
+        t.putString("Goal", dragonStageText());
+        t.putString("Doing", current != null ? current.name() : goal);
+        t.putString("Choice", lastChoice.isEmpty() ? "-" : lastChoice);
+        t.putInt("Learned", b.learnedPercent());
+        t.putLong("Decisions", b.decisions);
+        t.putLong("Explored", b.explored);
+        t.putInt("Freed", mover.freedCount);
+        float[] curve = b.learningCurve();
+        int[] c = new int[curve.length];
+        for (int i = 0; i < c.length; i++) c[i] = Math.round(curve[i]);
+        t.putIntArray("Curve", c);
+        t.putInt("Today", Math.round(b.today()));
+        ListTag rec = new ListTag();
+        for (String r : b.recentRewards()) rec.add(StringTag.valueOf(r));
+        t.put("Recent", rec);
+        t.putString("Best", skillRanking(true));
+        t.putString("Worst", skillRanking(false));
+        t.putString("Places", npc.places().summary());
+        t.putInt("Beauty", beauty);
+        t.putString("Flaws", beautyFlaws);
+        t.putInt("Ambition", ambition());
+        t.putInt("Town", team().townLevel);
+        t.putBoolean("Child", npc.isChild());
+        return t;
+    }
+
+    /** Die (gelernt) besten bzw. schlechtesten Faehigkeiten. */
+    public String skillRanking(boolean best) {
+        de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
+        java.util.List<Skill> used = new java.util.ArrayList<>();
+        for (Skill s : Skill.ALL) if (b.skillUse[s.ordinal()] >= 3) used.add(s);
+        used.sort((x, y) -> Float.compare(b.skillValue[y.ordinal()], b.skillValue[x.ordinal()]));
+        if (!best) java.util.Collections.reverse(used);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < Math.min(3, used.size()); i++) {
+            float v = b.skillValue[used.get(i).ordinal()];
+            if (best ? v <= 0.0F : v >= 0.0F) break;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(used.get(i).title);
+        }
+        return sb.toString();
+    }
+
+    /** Nur fuer Tests: immer diese Faehigkeit ausfuehren. */
+    @Nullable
+    public Skill debugForce;
+
+    public de.nacedev.npcmod.ai.WorldMind.Team debugTeam() {
+        return team();
+    }
+
+    /** Nur fuer Tests: hier steht schon ein fertiges Haus. */
+    public void debugSetHouse(BlockPos origin) {
+        houseOrigin = origin.immutable();
+        houseBuilt = true;
+        milestones.add("house");
+    }
+
+    public String lastChoice() {
+        return lastChoice;
+    }
+
+    @Nullable
+    public BlockPos houseOrigin() {
+        return houseOrigin;
+    }
+
+    public int beauty() {
+        return beauty;
+    }
+
+    public String beautyFlaws() {
+        return beautyFlaws;
     }
 
     private static boolean isRawMeat(ItemStack s) {
@@ -754,12 +1434,12 @@ public class PlayerJob extends Job {
         return count(s -> s.is(ItemTags.WOODEN_DOORS)) > 0;
     }
 
-    private boolean hasFuel() {
+    boolean hasFuel() {
         return count(SmeltStep::isFuel) > 0;
     }
 
     @Nullable
-    private LivingEntity findPrey(boolean wool) {
+    LivingEntity findPrey(boolean wool) {
         List<LivingEntity> list = level().getEntitiesOfClass(LivingEntity.class, npc.getBoundingBox().inflate(20.0D, 6.0D, 20.0D),
                 e -> e.isAlive() && PlayerSteps.Hunt.isPrey(e, wool));
         LivingEntity best = null;
@@ -775,7 +1455,7 @@ public class PlayerJob extends Job {
     }
 
     /** Wie viel Eisen noch fuer Werkzeug und Ruestung fehlt. */
-    private int ironStillNeeded() {
+    int ironStillNeeded() {
         int n = 0;
         if (pickTier() < 2) n += 3;
         if (swordTier() < 2) n += 2;
@@ -981,6 +1661,9 @@ public class PlayerJob extends Job {
         t.putLong("DeathTime", deathTime);
         putPos(t, "MineEntrance", mineEntrance);
         t.putInt("MineRestarts", mineRestarts);
+        t.putBoolean("EndVisited", endVisited);
+        t.putInt("Beauty", beauty);
+        t.putString("BeautyFlaws", beautyFlaws);
         ListTag ms = new ListTag();
         for (String m : milestones) ms.add(StringTag.valueOf(m));
         t.put("Milestones", ms);
@@ -1009,6 +1692,9 @@ public class PlayerJob extends Job {
         deathTime = t.getLong("DeathTime");
         mineEntrance = getPos(t, "MineEntrance");
         mineRestarts = t.getInt("MineRestarts");
+        endVisited = t.getBoolean("EndVisited");
+        beauty = t.contains("Beauty") ? t.getInt("Beauty") : -1;
+        beautyFlaws = t.getString("BeautyFlaws");
         milestones.clear();
         ListTag ms = t.getList("Milestones", Tag.TAG_STRING);
         for (int i = 0; i < ms.size(); i++) milestones.add(ms.getString(i));

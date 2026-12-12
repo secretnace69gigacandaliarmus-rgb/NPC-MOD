@@ -40,6 +40,10 @@ public final class SocialMind {
     public Personality traits;
     /** Was er aus Erfahrung gelernt hat (Belohnungen, Strafen, Lehren aus dem Tod). */
     public final Experience xp = new Experience();
+    /** Partner, Kinder, Eltern. */
+    public final Family family = new Family();
+    /** Geld fuer den Markt. */
+    public int taler;
     @Nullable
     UUID lastInsulted;
     final LinkedHashMap<UUID, Relation> relations = new LinkedHashMap<>();
@@ -368,6 +372,12 @@ public final class SocialMind {
         r.lastTalk = now();
         socialNeed = Math.max(0.0F, socialNeed - 0.5F);
         if (d > 3.0F) remember(Memory.Kind.NICE_TALK, other.getUUID(), SocialWorld.nameOf(other), null, "");
+        // Wer sich gut versteht, erzaehlt sich gegenseitig, was er gelernt hat und wo es was gibt
+        if (d > 1.0F && r.trust > 0.0F && other instanceof NpcEntity o && o.isPlayerMode() && npc.isPlayerMode()) {
+            int lessons = o.aiBrain().teach(npc.aiBrain(), 6 + (int) (traits.sociability * 6), npc.getRandom());
+            int places = o.places().tellTo(npc.places(), now());
+            if (lessons + places > 0) npc.reward(0.05F * lessons + 0.2F * Math.min(places, 5), places > 0 ? "neue Orte erfahren" : null);
+        }
     }
 
     /** Ein Spieler hat sich mit mir unterhalten (hoechstens einmal pro halber Minute zaehlt das). */
@@ -711,6 +721,7 @@ public final class SocialMind {
         checkOwnChest();
         considerRevenge();
         considerVillainy();
+        Family.considerLove(this);
     }
 
     private void perceive() {
@@ -937,7 +948,7 @@ public final class SocialMind {
             String oldName = a.leaderName();
             a.leader = id();
             data.setDirty();
-            SocialWorld.announce(server, name() + " hat die Führung des " + a.name + " an sich gerissen! (" + oldName + " ist abgesetzt)");
+            SocialWorld.announceNear(npc, name() + " hat die Führung des " + a.name + " an sich gerissen! (" + oldName + " ist abgesetzt)");
             if (npc.level() instanceof ServerLevel level) {
                 SocialMind om = SocialWorld.mind(SocialWorld.find(level, old));
                 if (om != null) om.relation(npc).change(-30.0F, -30.0F);
@@ -997,7 +1008,7 @@ public final class SocialMind {
             data.add(best, id(), name(), false);
             remember(Memory.Kind.I_BETRAYED, a.leader != null ? a.leader : id(), a.leaderName(), a.id, from);
             badDeeds++;
-            SocialWorld.announce(server, name() + " ist vom " + from + " zum " + best.name + " übergelaufen!");
+            SocialWorld.announceNear(npc, name() + " ist vom " + from + " zum " + best.name + " übergelaufen!");
             tellAlliance(a, Memory.Kind.BETRAYED_ME, -40.0F);
         }
     }
@@ -1021,7 +1032,7 @@ public final class SocialMind {
         String name = a.name;
         boolean dissolved = data.remove(a, id());
         remember(Memory.Kind.LEFT, id(), name(), a.id, name);
-        SocialWorld.announce(server, message + (dissolved ? " Der " + name + " löst sich auf." : ""));
+        SocialWorld.announceNear(npc, message + (dissolved ? " Der " + name + " löst sich auf." : ""));
         tellAlliance(a, Memory.Kind.LEFT, -10.0F);
     }
 
@@ -1038,7 +1049,7 @@ public final class SocialMind {
         if (server == null) return;
         AllianceData data = AllianceData.get(server);
         boolean dissolved = data.remove(a, who);
-        SocialWorld.announce(server, message + (dissolved ? " Der " + a.name + " löst sich auf." : ""));
+        SocialWorld.announceNear(npc, message + (dissolved ? " Der " + a.name + " löst sich auf." : ""));
         if (npc.level() instanceof ServerLevel level) {
             SocialMind om = SocialWorld.mind(SocialWorld.find(level, who));
             if (om != null) {
@@ -1062,7 +1073,7 @@ public final class SocialMind {
             if (theirs != null) {
                 data.add(theirs, id(), name(), false);
                 remember(Memory.Kind.JOINED, id(), name(), theirs.id, theirs.name);
-                SocialWorld.announce(server, name() + " tritt dem " + theirs.name + " bei.");
+                SocialWorld.announceNear(npc, name() + " tritt dem " + theirs.name + " bei.");
                 return;
             }
             mine = data.create(id(), name(), false, npc.getRandom(), now());
@@ -1070,7 +1081,7 @@ public final class SocialMind {
             SocialWorld.announce(server, name() + " und " + SocialWorld.nameOf(other) + " gründen den " + mine.name + "!");
         } else {
             data.add(mine, other.getUUID(), SocialWorld.nameOf(other), otherIsPlayer);
-            SocialWorld.announce(server, SocialWorld.nameOf(other) + " tritt dem " + mine.name + " bei.");
+            SocialWorld.announceNear(npc, SocialWorld.nameOf(other) + " tritt dem " + mine.name + " bei.");
         }
         remember(Memory.Kind.JOINED, other.getUUID(), SocialWorld.nameOf(other), mine.id, mine.name);
         reward(0.1F + 0.6F * traits.sociability, Experience.Action.ALLIANCE);
@@ -1275,6 +1286,10 @@ public final class SocialMind {
         for (int i = ls.size() - 1; i >= 0 && le.size() < 3; i--) le.add(net.minecraft.nbt.StringTag.valueOf(ls.get(i)));
         t.put("Lessons", le);
         t.putString("Worth", learnedSummary());
+        if (family.partner != null) t.putString("Partner", family.partnerName);
+        if (!family.children.isEmpty()) t.putString("Children", String.join(", ", family.children));
+        if (!family.parents.isEmpty()) t.putString("Parents", family.parents);
+        t.putInt("Taler", taler);
         return t;
     }
 
@@ -1299,6 +1314,8 @@ public final class SocialMind {
         }
         if (settledWith != null) t.putUUID("Settled", settledWith);
         t.put("Xp", xp.save());
+        t.put("Family", family.save());
+        t.putInt("Taler", taler);
         return t;
     }
 
@@ -1322,6 +1339,8 @@ public final class SocialMind {
         stolenAt = t.getLong("StolenAt");
         settledWith = t.hasUUID("Settled") ? t.getUUID("Settled") : null;
         xp.load(t.getCompound("Xp"));
+        family.load(t.getCompound("Family"));
+        taler = t.getInt("Taler");
     }
 
     private boolean recently(Map<UUID, Long> map, UUID who, long within) {

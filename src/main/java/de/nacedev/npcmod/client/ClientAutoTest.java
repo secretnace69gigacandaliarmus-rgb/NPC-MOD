@@ -92,7 +92,9 @@ public final class ClientAutoTest {
             case 610 -> tab(mc, 3);
             case 640 -> shot("5_editor_dialog");
             case 643 -> tab(mc, 4);
-            case 647 -> shot("5b_editor_charakter");
+            case 646 -> shot("5b_editor_charakter");
+            case 647 -> tab(mc, 5);
+            case 649 -> shot("5c_editor_gehirn");
             case 650 -> {
                 mc.setScreen(null);
                 server.execute(() -> {

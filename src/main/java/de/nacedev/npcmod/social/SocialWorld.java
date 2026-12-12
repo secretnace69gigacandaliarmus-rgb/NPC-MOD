@@ -77,10 +77,23 @@ public final class SocialWorld {
     }
 
     /** Wichtige Ereignisse (Buendnisse, Krieg, Verrat) gehen an alle Spieler. */
+    /** Grosses Ereignis fuer alle Spieler (abschaltbar mit worldNews=false). */
     public static void announce(@Nullable MinecraftServer server, String text) {
-        if (server == null) return;
-        server.getPlayerList().broadcastSystemMessage(Component.literal("[NPC-Welt] ").withStyle(ChatFormatting.GOLD)
-                .append(Component.literal(text).withStyle(ChatFormatting.YELLOW)), false);
+        if (server == null || !de.nacedev.npcmod.NpcConfig.worldNews()) return;
+        server.getPlayerList().broadcastSystemMessage(newsLine(text), false);
+    }
+
+    /** Kleineres Ereignis: nur Spieler in der Naehe erfahren davon. */
+    public static void announceNear(net.minecraft.world.entity.Entity source, String text) {
+        double r = de.nacedev.npcmod.NpcConfig.chatRange() * 2.0D;
+        Component line = newsLine(text);
+        for (net.minecraft.world.entity.player.Player p : source.level().players()) {
+            if (p.distanceToSqr(source) <= r * r) p.sendSystemMessage(line);
+        }
+    }
+
+    private static Component newsLine(String text) {
+        return Component.literal("[NPC-Welt] ").withStyle(ChatFormatting.GOLD).append(Component.literal(text).withStyle(ChatFormatting.YELLOW));
     }
 
     /** Ungefaehrer Wert eines Gegenstands (fuer Geschenke und Diebstahl). */

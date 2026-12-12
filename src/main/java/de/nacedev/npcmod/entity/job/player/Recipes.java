@@ -100,6 +100,16 @@ public final class Recipes {
     public static final Recipe BUCKET = r("bucket", "Eimer", Items.BUCKET, 1, true, iron(3));
     public static final Recipe FLINT_AND_STEEL = r("flint", "Feuerzeug", Items.FLINT_AND_STEEL, 1, false, iron(1), item(Items.FLINT, 1));
     public static final Recipe DIAMOND_PICKAXE = r("dpick", "Diamantspitzhacke", Items.DIAMOND_PICKAXE, 1, true, diamond(3), sticks(2));
+    public static final Recipe BOW = r("bow", "Bogen", Items.BOW, 1, true, sticks(3), item(Items.STRING, 3));
+    public static final Recipe ARROWS = r("arrows", "Pfeile", Items.ARROW, 4, true, item(Items.FLINT, 1), sticks(1), item(Items.FEATHER, 1));
+    public static final Recipe BLAZE_POWDER = r("powder", "Lohenstaub", Items.BLAZE_POWDER, 2, false, item(Items.BLAZE_ROD, 1));
+    public static final Recipe EYE_OF_ENDER = r("eye", "Enderauge", Items.ENDER_EYE, 1, false, item(Items.BLAZE_POWDER, 1), item(Items.ENDER_PEARL, 1));
+    public static final Recipe GLASS_PANES = r("panes", "Glasscheiben", Items.GLASS_PANE, 16, true, item(Items.GLASS, 6));
+    public static final Recipe OAK_STAIRS = r("stairs", "Treppen", Items.OAK_STAIRS, 4, true, planks(6));
+    public static final Recipe OAK_SLABS = r("slabs", "Holzstufen", Items.OAK_SLAB, 6, true, planks(3));
+    public static final Recipe FENCE = r("fence", "Zaun", Items.OAK_FENCE, 3, true, planks(4), sticks(2));
+    public static final Recipe LANTERN_TORCHES = r("torch2", "Fackeln", Items.TORCH, 4, false, new In(s -> s.is(ItemTags.COALS), 1), sticks(1));
+    public static final Recipe STONE_BRICKS = r("bricks", "Steinziegel", Items.STONE_BRICKS, 4, true, item(Items.STONE, 4));
     public static final Recipe DIAMOND_SWORD = r("dsword", "Diamantschwert", Items.DIAMOND_SWORD, 1, true, diamond(2), sticks(1));
 
     // ------------------------------------------------------------------ Bretter

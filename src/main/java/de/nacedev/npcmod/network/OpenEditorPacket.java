@@ -26,6 +26,7 @@ public record OpenEditorPacket(int entityId, CompoundTag settings, CompoundTag i
         info.putString("Owner", owner != null ? owner.getGameProfile().getName() : (npc.getOwnerId() != null ? "?" : "-"));
         try {
             info.put("Mind", npc.mind().summary());
+            if (npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj) info.put("Ai", pj.aiSummary());
         } catch (RuntimeException e) {
             de.nacedev.npcmod.NpcMod.LOGGER.warn("Charakter-Anzeige fehlgeschlagen", e);
         }

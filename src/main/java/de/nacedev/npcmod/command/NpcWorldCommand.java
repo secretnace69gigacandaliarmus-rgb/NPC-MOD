@@ -43,6 +43,11 @@ public final class NpcWorldCommand {
         MinecraftServer server = src.getServer();
         AllianceData data = AllianceData.get(server);
         send(src, Component.literal("=== NPC-Welt ===").withStyle(ChatFormatting.GOLD));
+        de.nacedev.npcmod.ai.WorldMind world = de.nacedev.npcmod.ai.WorldMind.get(server);
+        send(src, Component.literal(world.dragonDefeated ? "Ender-Drache: BESIEGT von " + String.join(", ", world.dragonHeroes) : "Ender-Drache: lebt noch")
+                .withStyle(world.dragonDefeated ? ChatFormatting.GREEN : ChatFormatting.LIGHT_PURPLE));
+        send(src, Component.literal("Weltwissen: " + world.cultureContributions + " Beiträge · Geburten: " + world.births
+                + " · Markt: " + world.trades + " Handel, " + world.talerVolume + " Taler umgesetzt").withStyle(ChatFormatting.GRAY));
         if (data.all().isEmpty()) send(src, Component.literal("Noch keine Bündnisse.").withStyle(ChatFormatting.GRAY));
         for (AllianceData.Alliance a : data.all()) {
             List<String> wars = new ArrayList<>();
@@ -60,7 +65,9 @@ public final class NpcWorldCommand {
             AllianceData.Alliance a = m.alliance();
             send(src, Component.literal("• " + npc.settings.name).withStyle(ChatFormatting.AQUA)
                     .append(Component.literal(" (" + m.alignment() + ", Stufe " + m.xp.level() + ") " + m.traits.describe()
-                            + (a != null ? " · " + a.name : "") + " · " + m.friends().size() + " Freunde, " + m.enemies().size() + " Feinde")
+                            + (a != null ? " · " + a.name : "") + " · " + m.friends().size() + " Freunde, " + m.enemies().size() + " Feinde"
+                            + (npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj ? " · Drache " + pj.dragonStageText() : "")
+                            + (npc.isChild() ? " · Kind" : ""))
                             .withStyle(ChatFormatting.GRAY)));
             if (++n >= 20) break;
         }
@@ -76,6 +83,18 @@ public final class NpcWorldCommand {
             send(src, Component.literal("Charakter: " + m.traits.describe() + " · Gesinnung: " + m.alignment() + " · Erfahrungsstufe " + m.xp.level()));
             AllianceData.Alliance a = m.alliance();
             if (a != null) send(src, Component.literal("Bündnis: " + a.name + " (Anführer: " + a.leaderName() + ")").withStyle(ChatFormatting.YELLOW));
+            if (npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj) {
+                de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
+                send(src, Component.literal("Ziel: " + pj.dragonStageText() + " · Macht: " + npc.getStatus()).withStyle(ChatFormatting.LIGHT_PURPLE));
+                send(src, Component.literal("Gehirn: " + b.decisions + " Entscheidungen, " + b.learnedPercent() + "% Gelerntes, Belohnung gesamt "
+                        + Math.round(b.lifetimeReward) + " · lohnt sich: " + pj.skillRanking(true)).withStyle(ChatFormatting.AQUA));
+                send(src, Component.literal("Gedächtnis: " + npc.places().summary() + " · Haus: " + (pj.beauty() < 0 ? "?" : pj.beauty() + "/100")
+                        + " · Taler: " + m.taler).withStyle(ChatFormatting.GRAY));
+            }
+            if (m.family.partner != null || !m.family.children.isEmpty()) {
+                send(src, Component.literal("Familie: " + (m.family.partner != null ? "Partner " + m.family.partnerName : "")
+                        + (m.family.children.isEmpty() ? "" : " · Kinder: " + String.join(", ", m.family.children))).withStyle(ChatFormatting.LIGHT_PURPLE));
+            }
             send(src, Component.literal("Freunde: " + names(m.friends())).withStyle(ChatFormatting.GREEN));
             send(src, Component.literal("Feinde: " + names(m.enemies())).withStyle(ChatFormatting.RED));
             if (m.xp.lastDeath != null) send(src, Component.literal("Zuletzt gestorben: " + m.xp.lastDeath + " (insgesamt " + m.xp.totalDeaths() + ")"));

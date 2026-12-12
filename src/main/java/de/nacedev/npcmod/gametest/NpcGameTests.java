@@ -74,6 +74,8 @@ public final class NpcGameTests {
         npc.settings.name = "Test-" + job.id();
         npc.settings.job = job;
         npc.applySettings(true);
+        de.nacedev.npcmod.ai.WorldMind.testMode = true;
+        if (job == NpcJob.PLAYER) npc.aiBrain().noCuriosity = true;
         return npc;
     }
 
@@ -902,6 +904,279 @@ public final class NpcGameTests {
             helper.assertTrue(n.isFleeing(), "Zieht sich nicht zurück");
             NpcMod.LOGGER.info("[NpcTest] Rückzug bei wenig Leben");
             cleanup(n, husk);
+        });
+    }
+
+    // ------------------------------------------------------------------ 1.2: Bewegung, Befreien, Gehirn, Familie, Haus, Markt, Endportal
+
+    @GameTest(template = "flat", timeoutTicks = 300, batch = "walkspeed")
+    public static void walksAtPlayerSpeed(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(1, 3, 2), NpcJob.STAND, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.setHome(helper.absolutePos(new BlockPos(18, 3, 2)), 0.0F);
+        long start = helper.getTick();
+        double[] maxSpeed = {0.0D};
+        helper.onEachTick(() -> maxSpeed[0] = Math.max(maxSpeed[0], npc.getDeltaMovement().horizontalDistance()));
+        helper.succeedWhen(() -> {
+            BlockPos rel = npc.blockPosition().subtract(helper.absolutePos(BlockPos.ZERO));
+            helper.assertTrue(rel.getX() >= 17, "Noch nicht angekommen" + info(helper, npc));
+            long ticks = helper.getTick() - start;
+            double perSec = 17.0D / ticks * 20.0D;
+            helper.assertTrue(perSec < 5.2D, String.format(java.util.Locale.ROOT, "Zu schnell: %.1f Blöcke/s (Spieler gehen 4,3)", perSec));
+            helper.assertTrue(perSec > 3.0D, String.format(java.util.Locale.ROOT, "Zu langsam: %.1f Blöcke/s", perSec));
+            helper.assertTrue(maxSpeed[0] < 0.26D, "Spitzentempo zu hoch: " + maxSpeed[0]);
+            NpcMod.LOGGER.info("[NpcTest] Geht wie ein Spieler: {} Blöcke/s (Spitze {} Blöcke/Tick)", String.format(java.util.Locale.ROOT, "%.2f", perSec),
+                    String.format(java.util.Locale.ROOT, "%.3f", maxSpeed[0]));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "field", timeoutTicks = 400, batch = "sprintjump")
+    public static void sprintsAndJumpsOnLongWays(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = social(helper, new BlockPos(2, 6, 18), "Renner", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        npc.mind().debugNoSocial = true;
+        npc.setHome(helper.absolutePos(new BlockPos(33, 6, 18)), 0.0F);
+        boolean[] seen = {false, false};
+        helper.onEachTick(() -> {
+            if (npc.isSprinting()) seen[0] = true;
+            if (npc.isSprinting() && !npc.onGround() && !npc.isInWater() && npc.getDeltaMovement().y > 0.1D) seen[1] = true;
+        });
+        long start = helper.getTick();
+        helper.succeedWhen(() -> {
+            BlockPos rel = npc.blockPosition().subtract(helper.absolutePos(BlockPos.ZERO));
+            helper.assertTrue(rel.getX() >= 31, "Noch nicht angekommen" + info(helper, npc));
+            helper.assertTrue(seen[0], "Ist nie gerannt");
+            helper.assertTrue(seen[1], "Ist beim Rennen nie gesprungen");
+            NpcMod.LOGGER.info("[NpcTest] Rennt und springt auf langen Wegen: 31 Blöcke in {} Ticks", helper.getTick() - start);
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 900, batch = "unstuck")
+    public static void digsItselfOutOfAPit(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = social(helper, new BlockPos(5, 3, 5), "Grube", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        npc.mind().debugNoSocial = true;
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
+        // Eingemauert: ringsum Stein, drei Bloecke hoch
+        for (int y = 3; y <= 5; y++) {
+            for (Direction d : Direction.Plane.HORIZONTAL) helper.setBlock(new BlockPos(5, y, 5).relative(d), Blocks.STONE);
+        }
+        helper.setBlock(new BlockPos(5, 6, 5), Blocks.STONE);
+        npc.setHome(helper.absolutePos(new BlockPos(14, 3, 5)), 0.0F);
+        helper.succeedWhen(() -> {
+            BlockPos rel = npc.blockPosition().subtract(helper.absolutePos(BlockPos.ZERO));
+            helper.assertTrue(rel.getX() >= 12, "Steckt noch fest" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Hat sich selbst befreit ({}x){}", ((PlayerJob) npc.npcBrain().job()).aiSummary().getInt("Freed"), info(helper, npc));
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 20, batch = "brainlearn")
+    public static void brainLearnsWhatPays(GameTestHelper helper) {
+        net.minecraft.util.RandomSource rnd = net.minecraft.util.RandomSource.create(7L);
+        de.nacedev.npcmod.ai.Brain brain = new de.nacedev.npcmod.ai.Brain(rnd);
+        brain.decisions = 3000;
+        int n = de.nacedev.npcmod.ai.Skill.COUNT;
+        float[] state = new float[de.nacedev.npcmod.ai.Brain.INPUTS];
+        state[0] = 1.0F;
+        state[5] = 0.5F;
+        boolean[] ok = new boolean[n];
+        ok[0] = ok[1] = ok[2] = true;
+        float[] instinct = new float[n];
+        instinct[0] = 1.0F;
+        int picksOfBest = 0;
+        for (int i = 0; i < 600; i++) {
+            int a = brain.choose(state, ok, instinct, rnd);
+            brain.begin(a, state, i * 100L);
+            brain.reward(a == 1 ? 2.0F : -1.0F, a == 1 ? "gut" : "schlecht");
+            brain.finish(state, ok, true, i * 100L + 50L, rnd);
+            if (i >= 550 && a == 1) picksOfBest++;
+        }
+        float[] q = brain.net.forward(state);
+        helper.assertTrue(picksOfBest >= 40, "Hat nicht gelernt, was sich lohnt: " + picksOfBest + "/50, Q=" + q[0] + "/" + q[1] + "/" + q[2]);
+        helper.assertTrue(q[1] > q[0] + 1.0F, "Werte nicht gelernt: Q=" + q[0] + "/" + q[1]);
+        // Speichern und Laden
+        de.nacedev.npcmod.ai.Brain copy = new de.nacedev.npcmod.ai.Brain(net.minecraft.util.RandomSource.create(99L));
+        copy.load(brain.save());
+        float[] q2 = copy.net.forward(state);
+        helper.assertTrue(Math.abs(q2[1] - q[1]) < 1.0E-4F && copy.decisions == brain.decisions, "Gehirn wurde nicht richtig gespeichert");
+        NpcMod.LOGGER.info("[NpcTest] Gehirn lernt gegen den Instinkt: {}/50 richtige Wahl, Q={}/{}/{}", picksOfBest, q[0], q[1], q[2]);
+        helper.succeed();
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 600, batch = "family")
+    public static void loversGetAChild(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity a = social(helper, new BlockPos(6, 3, 8), "Mara", true, 0.9F, 0.8F, 0.8F, 0.2F, 0.1F, 0.9F, 0.6F);
+        NpcEntity b = social(helper, new BlockPos(9, 3, 8), "Tom", true, 0.85F, 0.85F, 0.8F, 0.2F, 0.1F, 0.85F, 0.6F);
+        a.mind().relation(b).change(85.0F, 60.0F);
+        b.mind().relation(a).change(85.0F, 60.0F);
+        a.aiBrain().decisions = 40;
+        b.aiBrain().decisions = 40;
+        NpcEntity[] child = {null};
+        helper.onEachTick(() -> {
+            if (child[0] == null && a.mind().family.partner != null && de.nacedev.npcmod.social.Family.canHaveChild(a, b)) {
+                child[0] = de.nacedev.npcmod.social.Family.haveChild(a, b, helper.absolutePos(new BlockPos(8, 3, 11)));
+                if (child[0] != null) child[0].setChildTicks(60);
+            }
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(b.getUUID().equals(a.mind().family.partner) && a.getUUID().equals(b.mind().family.partner),
+                    "Nicht verliebt |" + rel(a, b) + rel(b, a));
+            NpcEntity c = child[0];
+            helper.assertTrue(c != null && c.isAlive(), "Kein Kind bekommen");
+            helper.assertTrue(a.mind().family.children.contains(c.settings.name) && c.mind().family.parentIds.contains(b.getUUID()), "Familie stimmt nicht");
+            helper.assertTrue(c.aiBrain().decisions > 0, "Kind hat kein Gehirn geerbt");
+            helper.assertTrue(!c.isChild() && Math.abs(c.getScale() - 1.0F) < 0.01F, "Kind ist nicht erwachsen geworden (Größe " + c.getScale() + ")");
+            NpcMod.LOGGER.info("[NpcTest] Paar {} & {} hat ein Kind: {} ({})", a.settings.name, b.settings.name, c.settings.name, c.mind().traits.describe());
+            cleanup(a, b, c);
+        });
+    }
+
+    /** Ein haessliches Haus: Waende aus Erde, Bruchstein und Andesit, Flachdach, keine Fenster. */
+    private static BlockPos uglyHouse(GameTestHelper helper, BlockPos o) {
+        Block[] mix = {Blocks.COBBLESTONE, Blocks.DIRT, Blocks.COBBLESTONE, Blocks.ANDESITE, Blocks.COBBLESTONE};
+        int i = 0;
+        for (int dy = 0; dy < 3; dy++) {
+            for (int dx = 0; dx < 7; dx++) {
+                for (int dz = 0; dz < 7; dz++) {
+                    boolean edge = dx == 0 || dz == 0 || dx == 6 || dz == 6;
+                    if (!edge || dx == 3 && dz == 0 && dy < 2) continue;
+                    helper.setBlock(o.offset(dx, dy, dz), mix[i++ % mix.length]);
+                }
+            }
+        }
+        for (int dx = 0; dx < 7; dx++) {
+            for (int dz = 0; dz < 7; dz++) helper.setBlock(o.offset(dx, 3, dz), Blocks.OAK_PLANKS);
+        }
+        return helper.absolutePos(o);
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 4000, batch = "beauty")
+    public static void makesUglyHousePrettier(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        BlockPos o = uglyHouse(helper, new BlockPos(6, 3, 6));
+        NpcEntity npc = npc(helper, new BlockPos(9, 3, 3), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.mind().debugNoSocial = true;
+        npc.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
+        npc.getInventory().addItem(new ItemStack(Items.GLASS_PANE, 16));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_STAIRS, 40));
+        npc.getInventory().addItem(new ItemStack(Items.TORCH, 16));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 40));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_LOG, 16));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugSetHouse(o);
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.BEAUTIFY;
+        int[] first = {-1};
+        helper.onEachTick(() -> {
+            if (first[0] < 0 && pj.beauty() >= 0) first[0] = pj.beauty();
+        });
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            helper.assertTrue(first[0] >= 0 && pj.beauty() >= first[0] + 30, "Haus nicht schöner: vorher " + first[0] + " jetzt " + pj.beauty()
+                    + " Mängel: " + pj.beautyFlaws() + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Haus verschönert: {} -> {} Punkte (übrig: {})", first[0], pj.beauty(), pj.beautyFlaws());
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "market")
+    public static void tradesOnTheMarket(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity a = social(helper, new BlockPos(4, 3, 4), "Händler", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        NpcEntity b = social(helper, new BlockPos(6, 3, 4), "Käufer", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        a.mind().debugNoSocial = true;
+        b.mind().debugNoSocial = true;
+        de.nacedev.npcmod.social.AllianceData data = de.nacedev.npcmod.social.AllianceData.get(helper.getLevel().getServer());
+        de.nacedev.npcmod.social.AllianceData.Alliance al = data.create(a.getUUID(), a.settings.name, false, helper.getLevel().random, helper.getLevel().getGameTime());
+        data.add(al, b.getUUID(), b.settings.name, false);
+        al.base = helper.absolutePos(new BlockPos(10, 3, 10));
+        for (int i = 0; i < 3; i++) a.getInventory().addItem(new ItemStack(Items.COBBLESTONE, 64));
+        b.mind().taler = 60;
+        de.nacedev.npcmod.ai.WorldMind world = de.nacedev.npcmod.ai.WorldMind.get(helper.getLevel().getServer());
+        world.stock.remove("minecraft:cobblestone");
+        PlayerJob pa = (PlayerJob) a.npcBrain().job();
+        PlayerJob pb = (PlayerJob) b.npcBrain().job();
+        pa.debugSocialOnly = false;
+        pa.debugForce = de.nacedev.npcmod.ai.Skill.TRADE;
+        helper.runAfterDelay(300, () -> {
+            pa.debugForce = null;
+            pa.debugSocialOnly = true;
+            pb.debugSocialOnly = false;
+            pb.debugForce = de.nacedev.npcmod.ai.Skill.TRADE;
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(a.mind().taler > 0, "Händler hat nichts verkauft" + info(helper, a));
+            int cobble = Inv.count(b.getInventory(), s -> s.is(Items.COBBLESTONE));
+            helper.assertTrue(cobble >= 32 && b.mind().taler < 60, "Käufer hat nichts gekauft (Bruchstein " + cobble + ", Taler " + b.mind().taler + ")" + info(helper, b));
+            NpcMod.LOGGER.info("[NpcTest] Markt: Händler hat {} Taler, Käufer hat {} Bruchstein gekauft (noch {} Taler)", a.mind().taler, cobble, b.mind().taler);
+            pb.debugForce = null;
+            data.remove(al, a.getUUID());
+            data.remove(al, b.getUUID());
+            cleanup(a, b);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 400, batch = "eyes")
+    public static void craftsEyesOfEnder(GameTestHelper helper) {
+        NpcEntity npc = social(helper, new BlockPos(5, 3, 5), "Augenmacher", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        npc.mind().debugNoSocial = true;
+        npc.getInventory().addItem(new ItemStack(Items.BLAZE_ROD, 2));
+        npc.getInventory().addItem(new ItemStack(Items.ENDER_PEARL, 4));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugSocialOnly = false;
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.EYES;
+        helper.succeedWhen(() -> {
+            int eyes = Inv.count(npc.getInventory(), s -> s.is(Items.ENDER_EYE));
+            helper.assertTrue(eyes >= 4, "Nur " + eyes + " Enderaugen" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] {} Enderaugen hergestellt", eyes);
+            pj.debugForce = null;
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1500, batch = "endportal")
+    public static void opensTheEndPortal(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        BlockPos c = new BlockPos(10, 3, 10);
+        for (int i = -1; i <= 1; i++) {
+            helper.setBlock(c.offset(i, 0, -2), Blocks.END_PORTAL_FRAME.defaultBlockState().setValue(net.minecraft.world.level.block.EndPortalFrameBlock.FACING, Direction.SOUTH));
+            helper.setBlock(c.offset(i, 0, 2), Blocks.END_PORTAL_FRAME.defaultBlockState().setValue(net.minecraft.world.level.block.EndPortalFrameBlock.FACING, Direction.NORTH));
+            helper.setBlock(c.offset(-2, 0, i), Blocks.END_PORTAL_FRAME.defaultBlockState().setValue(net.minecraft.world.level.block.EndPortalFrameBlock.FACING, Direction.EAST));
+            helper.setBlock(c.offset(2, 0, i), Blocks.END_PORTAL_FRAME.defaultBlockState().setValue(net.minecraft.world.level.block.EndPortalFrameBlock.FACING, Direction.WEST));
+        }
+        NpcEntity npc = social(helper, new BlockPos(4, 3, 4), "Portalöffner", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        npc.mind().debugNoSocial = true;
+        npc.getInventory().addItem(new ItemStack(Items.ENDER_EYE, 12));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        de.nacedev.npcmod.ai.WorldMind.Team team = pj.debugTeam();
+        team.portalOpen = false;
+        team.endPortal = null;
+        team.stronghold = helper.absolutePos(c);
+        pj.debugSocialOnly = false;
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.END;
+        UUID id = npc.getUUID();
+        helper.succeedWhen(() -> {
+            BlockPos mid = helper.absolutePos(c);
+            helper.assertTrue(helper.getLevel().getBlockState(mid).is(Blocks.END_PORTAL), "Endportal nicht geöffnet (fehlen " + team.framesMissing + ")" + info(helper, npc));
+            helper.assertTrue(team.portalOpen, "Team weiß nichts vom offenen Portal");
+            NpcMod.LOGGER.info("[NpcTest] Endportal mit 12 Enderaugen geöffnet");
+            pj.debugForce = null;
+            team.stronghold = null;
+            team.endPortal = null;
+            team.portalOpen = false;
+            for (int i = -1; i <= 1; i++) {
+                for (int j = -1; j <= 1; j++) helper.setBlock(c.offset(i, 0, j), Blocks.AIR);
+            }
+            Entity e = helper.getLevel().getServer().getLevel(Level.END) != null ? helper.getLevel().getServer().getLevel(Level.END).getEntity(id) : null;
+            cleanup(npc, e);
         });
     }
 }

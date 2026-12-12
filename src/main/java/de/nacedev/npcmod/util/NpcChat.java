@@ -59,7 +59,7 @@ public final class NpcChat {
             String social = de.nacedev.npcmod.social.SocialChat.answer(npc, player, message, isAddressed);
             if (social != null) {
                 npc.getLookControl().setLookAt(player, 30.0F, 30.0F);
-                npc.chat(npc.fill(social, player));
+                npc.chatTo(player, npc.fill(social, player));
                 return;
             }
             if (isAddressed) npc.mind().noteChat(player);
@@ -104,6 +104,6 @@ public final class NpcChat {
         } else {
             answer = pick(r, UNKNOWN);
         }
-        npc.chat(npc.fill(answer, player));
+        npc.chatTo(player, npc.fill(answer, player));
     }
 }

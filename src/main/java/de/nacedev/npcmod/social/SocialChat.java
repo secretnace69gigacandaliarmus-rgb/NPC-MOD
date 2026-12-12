@@ -80,7 +80,7 @@ public final class SocialChat {
             Alliance a = m.alliance();
             if (a == null || !a.has(player.getUUID()) || server == null) return "Wir sind doch gar nicht im selben Bündnis.";
             boolean dissolved = AllianceData.get(server).remove(a, player.getUUID());
-            SocialWorld.announce(server, p + " verlässt den " + a.name + "." + (dissolved ? " Der " + a.name + " löst sich auf." : ""));
+            SocialWorld.announceNear(npc, p + " verlässt den " + a.name + "." + (dissolved ? " Der " + a.name + " löst sich auf." : ""));
             r.change(-12.0F, -10.0F);
             m.remember(Memory.Kind.LEFT, player.getUUID(), p, a.id, a.name);
             return m.traits.kindness >= 0.5F ? "Schade, dass du gehst, " + p + "." : "Dann geh doch!";
@@ -156,6 +156,33 @@ public final class SocialChat {
             String learned = m.learnedSummary();
             return "Erfahrungsstufe " + xp.level() + ". " + (ls.isEmpty() ? "Noch keine schlimmen Fehler gemacht." : "Lektionen: " + String.join(" ", ls.subList(Math.max(0, ls.size() - 3), ls.size())))
                     + (learned.isEmpty() ? "" : " " + learned + ".");
+        }
+        // Ziel, Gehirn, Haus, Familie, Geld
+        if (any(t, "dein ziel", "was ist dein ziel", "was hast du vor", "drache", "ender")) {
+            if (npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj) {
+                return "Unser großes Ziel: den Ender-Drachen als Team besiegen und eine Stadt aufbauen. Stand: " + pj.dragonStageText() + ".";
+            }
+        }
+        if (any(t, "gehirn", "wie lernst du", "wie denkst du", "warum machst du", "lohnt sich")) {
+            de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
+            String best = npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj ? pj.skillRanking(true) : "";
+            return "Ich habe schon " + b.decisions + " Entscheidungen getroffen und daraus gelernt (" + b.learnedPercent() + "% eigene Erfahrung, der Rest Instinkt)."
+                    + (best.isEmpty() ? "" : " Am meisten lohnt sich bisher: " + best + ".");
+        }
+        if (any(t, "dein haus", "deinem haus", "haus schön", "haus schoen")) {
+            if (npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj) {
+                if (pj.beauty() < 0) return pj.isHouseBuilt() ? "Mein Haus? Hab's mir noch gar nicht richtig angeschaut." : "Ich habe noch kein Haus.";
+                return "Ich gebe meinem Haus " + pj.beauty() + " von 100 Punkten." + (pj.beautyFlaws().isBlank() || pj.beautyFlaws().equals("schön") ? " Ich bin zufrieden!" : " Was noch stört: " + pj.beautyFlaws() + ".");
+            }
+        }
+        if (any(t, "partner", "verliebt", "freundin", "freund hast", "kinder", "familie")) {
+            Family f = m.family;
+            if (f.partner == null && f.children.isEmpty()) return "Ich bin noch Single.";
+            return (f.partner != null ? "Ich bin mit " + f.partnerName + " zusammen." : "")
+                    + (f.children.isEmpty() ? "" : " Unsere Kinder: " + String.join(", ", f.children) + ".");
+        }
+        if (any(t, "taler", "geld", "wie reich")) {
+            return "Ich habe " + m.taler + " Taler.";
         }
         if (any(t, "wer bist du", "wie bist du", "erzähl von dir", "erzaehl von dir", "charakter")) {
             return "Ich bin " + m.traits.describe() + ". Man sagt, ich sei " + m.alignment() + ".";

@@ -41,6 +41,18 @@ public final class Personality {
         return Mth.clamp(0.5F + (float) r.nextGaussian() * 0.24F, 0.0F, 1.0F);
     }
 
+    /** Kind: jeder Charakterzug von Mutter oder Vater (oder dazwischen), plus etwas eigener Zufall. */
+    public static Personality child(Personality a, Personality b, RandomSource r) {
+        float[] va = a.values(), vb = b.values(), v = new float[va.length];
+        for (int i = 0; i < v.length; i++) {
+            float mix = r.nextFloat();
+            v[i] = va[i] * mix + vb[i] * (1.0F - mix) + (float) r.nextGaussian() * 0.08F;
+        }
+        Personality p = new Personality();
+        p.set(v);
+        return p;
+    }
+
     public float[] values() {
         return new float[]{kindness, honesty, loyalty, greed, aggression, sociability, courage};
     }
