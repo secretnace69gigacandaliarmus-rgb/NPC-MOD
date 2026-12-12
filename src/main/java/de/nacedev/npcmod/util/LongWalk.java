@@ -202,7 +202,7 @@ public final class LongWalk {
                 }
                 continue;
             }
-            if (!BlockRules.breakable(level, p, s) || npc.isProtected(p)) {
+            if (!BlockRules.breakable(level, p, s) || npc.isProtected(p) || npc.recentlyPlaced(p)) {
                 next = null;
                 tunnelDir = dirTowards().getClockWise();
                 blocked++;

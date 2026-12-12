@@ -74,7 +74,7 @@ public final class PlanWalker {
     public int tick() {
         if (goal == null) return FAILED;
         if (planner != null) {
-            int st = planner.step(1500);
+            int st = planner.step(800);
             if (st == BlockPlanner.SEARCHING) {
                 npc.getNavigation().stop();
                 return MOVING;

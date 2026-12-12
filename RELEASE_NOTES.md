@@ -1,3 +1,9 @@
+**Neu in 1.3.0: Selbst planen und nachdenken**
+- **Eigene Wegplanung:** Kommt die normale Wegfindung nicht weiter, plant der NPC selbst und rechnet dabei mit **Abbauen, Brücken, Hochbauen und Graben** – und meidet Lava, Abgründe und sein Haus. Eigene Blöcke baut er nicht gleich wieder ab (keine Endlosschleifen mehr). **Unerreichbare Ziele erkennt er sofort**, besetzte Zielblöcke auch.
+- **Nachdenken:** Hängt er 2–3 Minuten an einer Stelle, scheitert eine Aufgabe immer wieder oder ist ein Ziel unerreichbar, analysiert er das Problem (eingeschlossen, tief unter der Erde, Wasser, Lava, unerreichbar, Werkzeug fehlt, Inventar voll, im Kreis gelaufen), probiert eine Lösung und **lernt, was bei welchem Problem hilft**.
+- **Gehirn 10× größer:** gut 33.000 lernbare Werte in zwei Schichten, **80 Sinne** (u. a. Gelände um ihn herum, Lava, Wasser, Himmel, Stillstand, unerreichbare Ziele, Tageszeit).
+- **Mehr Belohnungen:** neue Gegenstände und Gegenden, selbst befreit, Problem gelöst – Abzüge für Stillstand, Lava-Nähe und unerreichbare Ziele. Anzeige nach Art im Reiter **Gehirn**.
+
 **Neu in 1.2.0: Ein großes Ziel, ein lernendes Gehirn, Familie und Zivilisation (Spieler-Modus)**
 - **Ziel:** Als Team den **Ender-Drachen besiegen** (Lohen in der Netherfestung, Enderperlen, Enderaugen, Festung finden, Endportal öffnen, gemeinsam ins End, Kristalle zerstören, Drache) und eine **Stadt mit Wirtschaft** aufbauen.
 - **Lernendes Gehirn:** Neuronales Netz mit Belohnungen (Deep Q-Learning). Der Code sagt nur, *was* ein NPC kann – *wann* er was macht, lernt er selbst. Instinkt am Anfang, danach immer mehr eigene Erfahrung. Erfahrungen werden beim Reden geteilt, ein Weltwissen für neue NPCs, Kinder erben das Gehirn. Dazu ein **Ortsgedächtnis**.
@@ -35,4 +41,4 @@
 
 - **Vorsichtig:** NPCs laufen nicht in tiefe Gruben, Schluchten oder Lava.
 
-Automatische Tests in einer echten Minecraft-Welt: alle 42 bestanden (Gehen im Spielertempo, Sprint-Springen, aus einer Grube befreien, Gehirn lernt gegen den Instinkt, Liebe und Kind, Haus verschönern, Markt, Enderaugen, Endportal öffnen, Freundschaft, Bündnis, Feindschaft, Gerüchte, Diebstahl, Chat, Lernen, Rückzug, Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).
+Automatische Tests in einer echten Minecraft-Welt: alle 46 bestanden (durch eine Wand graben, auf einen Turm hochbauen, Brücke über eine Lavagrube, unerreichbares Ziel erkennen und nachdenken, Gehen im Spielertempo, Sprint-Springen, aus einer Grube befreien, Gehirn lernt gegen den Instinkt, Liebe und Kind, Haus verschönern, Markt, Enderaugen, Endportal öffnen, Freundschaft, Bündnis, Feindschaft, Gerüchte, Diebstahl, Chat, Lernen, Rückzug, Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).
