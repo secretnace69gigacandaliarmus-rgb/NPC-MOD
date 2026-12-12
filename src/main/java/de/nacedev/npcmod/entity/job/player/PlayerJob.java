@@ -168,7 +168,7 @@ public class PlayerJob extends Job {
     private BlockPos settleCenter() {
         de.nacedev.npcmod.social.AllianceData.Alliance a = npc.mind().alliance();
         if (a != null && a.base != null && !npc.getUUID().equals(a.leader) && level().dimension() == Level.OVERWORLD
-                && a.base.distSqr(home()) < 300 * 300) {
+                && a.base.distSqr(home()) < 300 * 300 && inArea(a.base)) {
             return a.base;
         }
         return home();
@@ -180,20 +180,20 @@ public class PlayerJob extends Job {
         de.nacedev.npcmod.social.SocialMind m = npc.mind();
         if (!m.socialAllowed() || npc.getHealth() < npc.getMaxHealth() * 0.4F) return null;
         BlockPos steal = m.chooseTheft();
-        if (steal != null) {
+        if (steal != null && inArea(steal)) {
             m.socialCooldown();
             return new SocialSteps.Steal(this, steal);
         }
         LivingEntity gift = m.chooseGiftReceiver();
-        if (gift != null) {
+        if (gift != null && inArea(gift.blockPosition())) {
             m.socialCooldown();
             return new SocialSteps.Gift(this, gift);
         }
         LivingEntity partner = m.choosePartner();
-        if (partner != null) return new SocialSteps.Talk(this, partner);
+        if (partner != null && inArea(partner.blockPosition())) return new SocialSteps.Talk(this, partner);
         de.nacedev.npcmod.social.AllianceData.Alliance a = m.alliance();
         if (a != null && a.base != null && !npc.getUUID().equals(a.leader) && npc.blockPosition().distSqr(a.base) > 24 * 24
-                && a.base.distSqr(npc.blockPosition()) < 200 * 200 && npc.getRandom().nextInt(4) == 0) {
+                && a.base.distSqr(npc.blockPosition()) < 200 * 200 && inArea(a.base) && npc.getRandom().nextInt(4) == 0) {
             m.socialCooldown();
             return new SocialSteps.Visit(this, a.base, a.name);
         }
@@ -344,11 +344,20 @@ public class PlayerJob extends Job {
     @Nullable
     BlockPos exploreTarget(int dist) {
         BlockPos h = home();
+        boolean fence = npc.workAreaActive();
+        int lim = fence ? Math.max(2, npc.settings.radius - 2) : 120;
         for (int i = 0; i < 8; i++) {
             double a = npc.getRandom().nextDouble() * Math.PI * 2.0D;
             int x = npc.getBlockX() + (int) (Math.cos(a) * dist);
             int z = npc.getBlockZ() + (int) (Math.sin(a) * dist);
-            if ((x - h.getX()) * (x - h.getX()) + (z - h.getZ()) * (z - h.getZ()) > 120 * 120) continue;
+            long ddx = x - h.getX(), ddz = z - h.getZ();
+            if (ddx * ddx + ddz * ddz > (long) lim * lim) {
+                if (!fence) continue;
+                // Begrenztes Gebiet: an den Rand des Gebiets statt darueber hinaus
+                double f = lim / Math.sqrt(ddx * ddx + ddz * ddz);
+                x = h.getX() + (int) (ddx * f);
+                z = h.getZ() + (int) (ddz * f);
+            }
             if (!level().hasChunk(x >> 4, z >> 4)) continue;
             int y = level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
             BlockPos p = new BlockPos(x, y, z);
@@ -594,6 +603,11 @@ public class PlayerJob extends Job {
             think = 1;
             return;
         }
+        // Begrenzter Arbeitsbereich: zu weit draussen (Kampf, Sturz, Grenze gerade erst eingestellt)? Zurueck in sein Gebiet
+        if (now % 20L == 0L && current != areaReturn && npc.outsideWorkArea(npc.blockPosition(), 6.0D)) {
+            returnToArea(now);
+            return;
+        }
         if (current != null) {
             int r = current.tick();
             if (r == Step.RUNNING) {
@@ -625,6 +639,52 @@ public class PlayerJob extends Job {
             watchStill = 0;
             watchPos = npc.blockPosition();
         }
+    }
+
+    /** Der Rueckweg ins eigene Gebiet (nicht gelernt, keine Belohnung oder Strafe). */
+    @Nullable
+    private Step areaReturn;
+    /** Wie oft er schon in sein Gebiet zurueckgekehrt ist (Statistik/Tests). */
+    public int areaReturns;
+
+    private void returnToArea(long now) {
+        if (current != null) {
+            current.abort();
+            remember(current.name() + " (außerhalb seines Gebiets)");
+            if (skill != null) {
+                skill = null;
+                npc.aiBrain().cancel(senses(), allowedSkills(), now, npc.getRandom());
+                bigState = null;
+            }
+        }
+        mover.stop();
+        areaReturns++;
+        areaReturn = new CivSteps.Travel(this, home(), "Geht zurück in sein Gebiet", Math.max(2, Math.min(6, npc.settings.radius / 2)));
+        current = areaReturn;
+        goal = current.name();
+        stepStart = now;
+        watchStill = 0;
+        watchPos = npc.blockPosition();
+        idle = false;
+    }
+
+    /** Liegt die Stelle in seinem Gebiet? (Unbegrenzt oder ausserhalb der Oberwelt: immer.) */
+    boolean inArea(BlockPos p) {
+        return !npc.outsideWorkArea(p, 0.0D);
+    }
+
+    /** Ist sein Arbeitsbereich begrenzt? */
+    boolean limited() {
+        return !npc.settings.unlimited();
+    }
+
+    /** Alten Stollen aufgeben und einen neuen anfangen. */
+    void restartMine() {
+        mineRestarts++;
+        mine.cursor = null;
+        mine.trail.clear();
+        mineEntrance = null;
+        remember("neuer Stollen");
     }
 
     // ------------------------------------------------------------------ Mehr Belohnungen (kleine, haeufige Signale)
@@ -1129,7 +1189,7 @@ public class PlayerJob extends Job {
             npc.chat(pick(new String[]{"Zurück aus dem Nether! Das war heiß.", "Wieder in der Oberwelt.", "Puh, zurück. Schaut mal, was ich mitgebracht habe!"}));
         }
         // Zu den Verbuendeten ziehen (wer treu und gesellig ist)
-        BlockPos moveTo = npc.mind().settleTarget(base());
+        BlockPos moveTo = limited() ? null : npc.mind().settleTarget(base());
         if (moveTo != null) relocate(moveTo);
         if (respawned && chestOk()) {
             respawned = false;
@@ -1379,12 +1439,14 @@ public class PlayerJob extends Job {
             ok[Skill.EXPLORE.ordinal()] = true;
             ok[Skill.RETURN.ordinal()] = netherPortal != null;
             ok[Skill.EAT.ordinal()] = canEat();
+            if (limited()) onlyReturn(ok);
             return ok;
         }
         if (dim == Level.END) {
             ok[Skill.DRAGON.ordinal()] = !dragonDead();
             ok[Skill.RETURN.ordinal()] = dragonDead();
             ok[Skill.EAT.ordinal()] = canEat();
+            if (limited()) onlyReturn(ok);
             return ok;
         }
         ok[Skill.WOOD.ordinal()] = true;
@@ -1415,9 +1477,33 @@ public class PlayerJob extends Job {
         ok[Skill.SLEEP.ordinal()] = canSleep();
         ok[Skill.BUILD.ordinal()] = houseBuilt && houseOrigin != null && buildMaterial() >= 20;
         ok[Skill.FARM.ordinal()] = houseBuilt && houseOrigin != null && hasHoe();
+        if (limited()) {
+            // Begrenzter Arbeitsbereich: keine Reisen in andere Dimensionen oder weit weg, nur Ziele im eigenen Gebiet
+            ok[Skill.PORTAL.ordinal()] = false;
+            ok[Skill.NETHER.ordinal()] = false;
+            ok[Skill.STRONGHOLD.ordinal()] = false;
+            ok[Skill.END.ordinal()] = false;
+            if (npc.settings.radius < 12) ok[Skill.EXPLORE.ordinal()] = false;
+            BlockPos market = marketPos();
+            if (market != null && !inArea(market)) ok[Skill.TRADE.ordinal()] = false;
+            NpcEntity partner = de.nacedev.npcmod.social.Family.partnerOf(npc);
+            if (partner != null && !inArea(partner.blockPosition())) ok[Skill.FAMILY.ordinal()] = false;
+            BlockPos town = team().townCenter;
+            if (town != null && !inArea(town)) ok[Skill.TOWN.ordinal()] = false;
+            if (npc.outsideWorkArea(npc.blockPosition(), 3.0D)) ok[Skill.RETURN.ordinal()] = true;
+        }
         // Was der Besitzer mit dem Zauberstab gesperrt hat, kommt nicht in Frage
         for (Skill sk : Skill.ALL) if (npc.settings.skillDisabled(sk.name())) ok[sk.ordinal()] = false;
         return ok;
+    }
+
+    /** Begrenzt, aber gerade in Nether oder End: nur noch heimkehren (und essen), sobald das geht. */
+    private static void onlyReturn(boolean[] ok) {
+        if (!ok[Skill.RETURN.ordinal()]) return;
+        boolean eat = ok[Skill.EAT.ordinal()];
+        java.util.Arrays.fill(ok, false);
+        ok[Skill.RETURN.ordinal()] = true;
+        ok[Skill.EAT.ordinal()] = eat;
     }
 
     // ------------------------------------------------------------------ Instinkt (Startwissen, wird mit der Zeit unwichtiger)
@@ -1619,6 +1705,7 @@ public class PlayerJob extends Job {
         if (houseOrigin == null) {
             BlockPos center = settleCenter();
             houseOrigin = HouseBuilder.findSite(level, center, center.equals(home()) ? home() : center);
+            if (houseOrigin != null && !inArea(houseOrigin.offset(HouseBuilder.SIZE / 2, 0, HouseBuilder.SIZE / 2))) houseOrigin = null;
             if (houseOrigin == null) {
                 noHouseSiteUntil = now + 12000;
                 chatMaybe("Hier ist kein guter Platz für ein Haus...");
@@ -2037,7 +2124,7 @@ public class PlayerJob extends Job {
     @Nullable
     LivingEntity findPrey(boolean wool) {
         List<LivingEntity> list = level().getEntitiesOfClass(LivingEntity.class, npc.getBoundingBox().inflate(20.0D, 6.0D, 20.0D),
-                e -> e.isAlive() && PlayerSteps.Hunt.isPrey(e, wool));
+                e -> e.isAlive() && PlayerSteps.Hunt.isPrey(e, wool) && inArea(e.blockPosition()));
         LivingEntity best = null;
         double bestD = Double.MAX_VALUE;
         for (LivingEntity e : list) {

@@ -392,6 +392,66 @@ public final class NpcGameTests {
 
     // ------------------------------------------------------------------ Spieler-Modus
 
+    @GameTest(template = "flat", timeoutTicks = 20, batch = "basics")
+    public static void workAreaCanBeLimitedOrUnlimited(GameTestHelper helper) {
+        NpcSettings s = new NpcSettings();
+        s.job = NpcJob.PLAYER;
+        helper.assertTrue(s.unlimited(), "Spieler-NPCs sollten von sich aus unbegrenzt sein");
+        s.job = NpcJob.WANDER;
+        helper.assertTrue(!s.unlimited(), "Andere Aufgaben sollten von sich aus begrenzt sein");
+        s.setUnlimited(true);
+        s.radius = 500;
+        NpcSettings t = s.copy();
+        helper.assertTrue(t.unlimited() && t.radius == 500, "Einstellung geht beim Speichern verloren (unbegrenzt=" + t.unlimited() + ", Radius=" + t.radius + ")");
+        s.job = NpcJob.PLAYER;
+        s.setUnlimited(false);
+        s.radius = 20000;
+        t = s.copy();
+        helper.assertTrue(!t.unlimited() && t.radius == NpcSettings.MAX_RADIUS, "Begrenzt/Radius falsch übernommen (" + t.unlimited() + ", " + t.radius + ")");
+        helper.succeed();
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 900, batch = "area")
+    public static void playerStaysInLimitedArea(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = npc(helper, new BlockPos(4, 3, 4), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.settings.setUnlimited(false);
+        npc.settings.radius = 5;
+        npc.applySettings(false);
+        de.nacedev.npcmod.util.Mover probe = new de.nacedev.npcmod.util.Mover(npc);
+        BlockPos far = helper.absolutePos(new BlockPos(14, 3, 14));
+        BlockPos near = helper.absolutePos(new BlockPos(6, 3, 5));
+        helper.assertTrue(probe.fenced(far), "Ziel außerhalb des Gebiets wird nicht abgelehnt");
+        helper.assertTrue(!probe.fenced(near), "Ziel im Gebiet wird abgelehnt");
+        npc.teleportTo(far.getX() + 0.5D, far.getY(), far.getZ() + 0.5D);
+        helper.succeedWhen(() -> {
+            helper.assertTrue(npc.npcBrain().job() instanceof PlayerJob pj && pj.areaReturns > 0, "Kehrt nicht in sein Gebiet zurück" + info(helper, npc));
+            double d = npc.homeDistXZ(npc.blockPosition());
+            helper.assertTrue(d <= 6.0D, "Noch außerhalb seines Gebiets (" + (int) d + " Blöcke von zu Hause)" + info(helper, npc));
+            boolean[] ok = ((PlayerJob) npc.npcBrain().job()).allowedSkillsPublic();
+            helper.assertTrue(!ok[de.nacedev.npcmod.ai.Skill.NETHER.ordinal()] && !ok[de.nacedev.npcmod.ai.Skill.PORTAL.ordinal()], "Begrenzt, will aber trotzdem in den Nether");
+            npc.settings.setUnlimited(true);
+            helper.assertTrue(!probe.fenced(far), "Unbegrenzt, aber das Ziel wird trotzdem abgelehnt");
+            NpcMod.LOGGER.info("[NpcTest] Begrenztes Gebiet: zurück in seinem Gebiet ({} Blöcke von zu Hause), Ziele draußen abgelehnt, unbegrenzt wieder frei", (int) d);
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "area")
+    public static void lumberjackMovesOnWhenUnlimited(GameTestHelper helper) {
+        NpcEntity npc = npc(helper, new BlockPos(4, 3, 4), NpcJob.LUMBERJACK, 0.0F);
+        npc.settings.chat = false;
+        npc.settings.setUnlimited(true);
+        npc.applySettings(false);
+        helper.succeedWhen(() -> {
+            helper.assertTrue(npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.LumberjackJob lj && lj.search().roams > 0,
+                    "Zieht nicht weiter, obwohl in der Nähe keine Bäume sind" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Holzfäller unbegrenzt: keine Bäume in der Nähe, zieht weiter und sucht neue");
+            cleanup(npc);
+        });
+    }
+
     @GameTest(template = "flat", timeoutTicks = 600, batch = "respawn")
     public static void playerModeRespawnsAndRecovers(GameTestHelper helper) {
         helper.getLevel().setDayTime(1000);

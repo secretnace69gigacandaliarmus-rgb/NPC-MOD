@@ -22,17 +22,19 @@ public class WanderJob extends Job {
     public void tick() {
         status("");
         int radius = npc.settings.radius;
-        npc.restrictTo(home(), radius);
+        boolean free = npc.settings.unlimited();
+        if (free) npc.clearRestriction();
+        else npc.restrictTo(home(), radius);
         if (goal == null) {
             if (wait > 0) {
                 wait--;
                 return;
             }
-            // Ausserhalb des Radius? Erst zurueck Richtung Heimat
-            if (!nearHome(radius + 2)) {
+            // Ausserhalb des Radius? Erst zurueck Richtung Heimat (unbegrenzt: einfach weiter, wohin er will)
+            if (!free && !nearHome(radius + 2)) {
                 goal = home();
             } else {
-                Vec3 v = LandRandomPos.getPos(npc, Math.min(12, radius), 5);
+                Vec3 v = LandRandomPos.getPos(npc, free ? 12 : Math.min(12, radius), 5);
                 if (v == null) {
                     wait = 40;
                     return;

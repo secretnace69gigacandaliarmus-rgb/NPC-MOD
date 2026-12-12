@@ -292,6 +292,28 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         return settings.job == NpcJob.PLAYER;
     }
 
+    /** Waagerechter Abstand einer Stelle zur Heimat (die Hoehe zaehlt nicht, Minen duerfen tief gehen). */
+    public double homeDistXZ(BlockPos p) {
+        BlockPos h = getHome();
+        double dx = p.getX() - h.getX();
+        double dz = p.getZ() - h.getZ();
+        return Math.sqrt(dx * dx + dz * dz);
+    }
+
+    /**
+     * Begrenzter Arbeitsbereich: liegt die Stelle ausserhalb (waagerecht weiter als der Radius plus 'margin' von der Heimat)?
+     * Unbegrenzt, bei Aufgaben ohne Arbeitsbereich und fuer Spieler-NPCs ausserhalb der Oberwelt: nie.
+     */
+    public boolean outsideWorkArea(BlockPos p, double margin) {
+        return workAreaActive() && homeDistXZ(p) > settings.radius + margin;
+    }
+
+    /** Gilt hier gerade eine Gebietsgrenze? (Begrenzt eingestellt, Aufgabe mit Arbeitsbereich, Spieler-NPCs nur in der Oberwelt.) */
+    public boolean workAreaActive() {
+        if (!settings.job.usesRadius() || settings.unlimited()) return false;
+        return !isPlayerMode() || level().dimension() == net.minecraft.world.level.Level.OVERWORLD;
+    }
+
     public de.nacedev.npcmod.ai.PlaceMemory places() {
         return places;
     }

@@ -104,7 +104,7 @@ final class PlayerSteps {
             }
             npc.setStatus("Sucht Bäume");
             if (!scanner.active()) scanner.start(npc.blockPosition(), 40, 10, 24);
-            BlockPos base = scanner.step(job.level(), (lvl, pos, st) -> !job.badTrees.contains(pos) && TreeCutter.isTreeBase(lvl, pos, st), 128);
+            BlockPos base = scanner.step(job.level(), (lvl, pos, st) -> !job.badTrees.contains(pos) && job.inArea(pos) && TreeCutter.isTreeBase(lvl, pos, st), 128);
             if (base != null) {
                 scanner.stop();
                 cutter.begin(base);
@@ -144,6 +144,8 @@ final class PlayerSteps {
             this.quota = quota;
             this.goal = goal;
             Tunneler t = job.mine;
+            // Der alte Stollen liegt ausserhalb des (inzwischen begrenzten) Gebiets: neuen anfangen
+            if (t.started() && !job.inArea(t.cursor)) job.restartMine();
             if (!t.started()) t.begin(job.mineEntrance(), job.mineDirection(), targetY);
             else if (targetY < t.targetY) t.retarget(targetY);
             // Jeder neue Versuch darf wieder in alle Richtungen probieren
@@ -215,7 +217,8 @@ final class PlayerSteps {
                 idx += step;
                 fails = 0;
             } else if (r == Mover.FAILED && ++fails >= 2) {
-                npc.moveTo(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
+                // Ausserhalb des begrenzten Gebiets wird nicht "durchgeschlupft", der Punkt wird nur uebersprungen
+                if (!job.mover().fenced(p)) npc.moveTo(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D, npc.getYRot(), npc.getXRot());
                 idx += step;
                 fails = 0;
             }
@@ -492,7 +495,7 @@ final class PlayerSteps {
                 }
                 if (!scanner.active()) scanner.start(npc.blockPosition(), 40, 12, 12);
                 water = scanner.step(level, (lvl, p, s) -> s.getFluidState().is(FluidTags.WATER) && s.getFluidState().isSource()
-                        && lvl.getBlockState(p.above()).isAir(), 128);
+                        && lvl.getBlockState(p.above()).isAir() && job.inArea(p), 128);
                 if (water == null && !scanner.active()) {
                     if (++explores > 4) return FAILED;
                     explore = job.exploreTarget(40);

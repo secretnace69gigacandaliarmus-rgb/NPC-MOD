@@ -144,6 +144,9 @@ public final class Family {
         child.settings.model = look.settings.model;
         child.settings.job = NpcJob.PLAYER;
         child.settings.chat = mother.settings.chat;
+        // Lebt die Familie in einem begrenzten Gebiet, gilt das auch fuer das Kind
+        child.settings.area = mother.settings.area;
+        child.settings.radius = mother.settings.radius;
         child.makeChild();
         SocialMind cm = child.mind();
         cm.traits = Personality.child(mother.mind().traits, father.mind().traits, level.random);

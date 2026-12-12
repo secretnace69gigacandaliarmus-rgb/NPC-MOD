@@ -283,6 +283,8 @@ public final class Tunneler {
             clear.add(next);
         }
         if (next.getY() <= level.getMinBuildHeight() + 3) return false;
+        // Begrenzter Arbeitsbereich: an der Grenze abbiegen (zurueck nach drinnen geht immer)
+        if (npc.outsideWorkArea(next, 0.0D) && npc.homeDistXZ(next) > npc.homeDistXZ(cursor)) return false;
         Set<BlockPos> space = new HashSet<>(clear);
         space.add(cursor);
         space.add(cursor.above());

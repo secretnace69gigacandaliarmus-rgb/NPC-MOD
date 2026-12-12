@@ -266,7 +266,18 @@ public class NpcEditorScreen extends Screen {
 
         int row = top + 100;
         if (edit.job.usesRadius()) {
-            this.addRenderableWidget(numberBox(x + 92, row, edit.radius, 2, 64, v -> edit.radius = v));
+            this.addRenderableWidget(CycleButton.<Boolean>builder(v -> Component.literal(v ? "Unbegrenzt" : "Begrenzt"))
+                    .withValues(List.of(false, true)).withInitialValue(edit.unlimited()).displayOnlyValue()
+                    .withTooltip(v -> Tooltip.create(Component.literal(v ? areaTipUnlimited() : areaTipLimited())))
+                    .create(x + 92, row - 1, 90, 20, Component.literal("Arbeitsbereich"), (b, v) -> {
+                        edit.setUnlimited(v);
+                        rebuildWidgets();
+                    }));
+            if (!edit.unlimited()) {
+                EditBox box = numberBox(x + 188, row, edit.radius, 2, NpcSettings.MAX_RADIUS, v -> edit.radius = v);
+                box.setTooltip(Tooltip.create(Component.literal("Wie weit (in Blöcken) er sich von seiner Heimat entfernen darf: 2 bis " + NpcSettings.MAX_RADIUS)));
+                this.addRenderableWidget(box);
+            }
         }
         if (edit.job == NpcJob.MINER) {
             this.addRenderableWidget(numberBox(x + 252, row, edit.mineY, -60, 250, v -> edit.mineY = v));
@@ -413,6 +424,23 @@ public class NpcEditorScreen extends Screen {
         return b;
     }
 
+    private String areaTipLimited() {
+        return edit.job == NpcJob.PLAYER
+                ? "Begrenzt: bleibt im eingestellten Umkreis um seine Heimat und sucht sich alles dort (keine Reisen in Nether oder End). Für Haus, Holz und Erz sind 48 Blöcke oder mehr gut."
+                : "Begrenzt: arbeitet nur im eingestellten Umkreis um seine Heimat.";
+    }
+
+    private String areaTipUnlimited() {
+        return switch (edit.job) {
+            case PLAYER -> "Unbegrenzt: geht überall hin, wo es sich lohnt - auch in den Nether und ins End.";
+            case FARMER, LUMBERJACK -> "Unbegrenzt: ist in der Nähe nichts mehr zu tun, zieht er weiter und sucht sich neue Arbeit.";
+            case WANDER -> "Unbegrenzt: läuft frei herum, ohne zur Heimat zurückzukehren.";
+            case GUARD -> "Unbegrenzt: greift jedes Monster an, das er sieht, und kommt danach wieder zurück.";
+            case ATTACK -> "Unbegrenzt: greift jeden Spieler an, den er sieht.";
+            default -> "Unbegrenzt: keine Grenze.";
+        };
+    }
+
     private EditBox numberBox(int x, int y, int value, int min, int max, java.util.function.IntConsumer set) {
         EditBox box = new EditBox(this.font, x, y, 46, 18, Component.empty());
         box.setMaxLength(5);
@@ -525,7 +553,10 @@ public class NpcEditorScreen extends Screen {
     private void renderJob(GuiGraphics g, int x) {
         g.drawWordWrap(this.font, Component.literal(edit.job.description()), x, top + 68, 310, 0xA0A0A0);
         int row = top + 100;
-        if (edit.job.usesRadius()) g.drawString(this.font, "Arbeitsradius:", x, row + 5, 0xC0C0C0);
+        if (edit.job.usesRadius()) {
+            g.drawString(this.font, "Arbeitsbereich:", x, row + 5, 0xC0C0C0);
+            if (!edit.unlimited()) g.drawString(this.font, "Blöcke", x + 238, row + 5, 0xC0C0C0);
+        }
         if (edit.job == NpcJob.MINER) g.drawString(this.font, "Ziel-Höhe (Y):", x + 170, row + 5, 0xC0C0C0);
         if (edit.job == NpcJob.PATROL) {
             row += 48;

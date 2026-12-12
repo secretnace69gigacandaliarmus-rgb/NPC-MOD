@@ -38,7 +38,7 @@ public class FarmerJob extends Job {
     private static final int PLANT = 2;
     private static final int BERRIES = 3;
 
-    private final AreaScanner scanner = new AreaScanner();
+    private final WorkSearch search;
     private final ItemCollector collector;
     private final DepositRoutine deposit;
     private final Map<BlockPos, Long> blacklist = new HashMap<>();
@@ -57,6 +57,7 @@ public class FarmerJob extends Job {
         super(npc);
         this.collector = new ItemCollector(npc, mover);
         this.deposit = new DepositRoutine(npc, mover);
+        this.search = new WorkSearch(npc, mover, 4, 4);
     }
 
     @Override
@@ -142,17 +143,16 @@ public class FarmerJob extends Job {
             return;
         }
         if (collector.tick(8.0D)) return;
-        if (!scanner.active()) scanner.start(home(), npc.settings.radius, 4, 4);
         long now = level().getGameTime();
         blacklist.values().removeIf(t -> now - t > 2400L);
-        BlockPos p = scanner.step(level(), (lvl, pos, st) -> workAt(lvl, pos, st) > 0, 128);
+        BlockPos p = search.step((lvl, pos, st) -> workAt(lvl, pos, st) > 0, 128, "Zieht weiter und sucht Felder");
         if (p != null) {
             kind = workAt(level(), p, level().getBlockState(p));
             target = p;
             warned = false;
             return;
         }
-        if (!scanner.active()) {
+        if (search.exhausted()) {
             // Nichts zu tun: Ernte wegbringen, dann an der Heimat warten
             if (Inv.count(npc.getInventory(), s -> wants(s) && !Keep.isSeed(s)) >= 16 && !warned) {
                 depositing = true;
@@ -160,7 +160,7 @@ public class FarmerJob extends Job {
                 warned = true;
                 return;
             }
-            idle = 100;
+            idle = search.roaming() ? 600 : 100;
             idleAtHome("Wartet auf reife Pflanzen");
         }
     }

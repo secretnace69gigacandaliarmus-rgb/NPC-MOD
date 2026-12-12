@@ -145,7 +145,24 @@ public final class Mover {
         return digger;
     }
 
+    /** Wie oft ein Ziel ausserhalb des begrenzten Arbeitsbereichs abgelehnt wurde. */
+    public int fencedCount;
+
+    /**
+     * Begrenzter Arbeitsbereich (Spieler-Modus): Ziele draussen werden abgelehnt - ausser sie liegen naeher an der Heimat
+     * als er selbst gerade (zurueck nach drinnen geht immer).
+     */
+    public boolean fenced(BlockPos pos) {
+        if (!npc.isPlayerMode() || !npc.outsideWorkArea(pos, 1.5D)) return false;
+        return npc.homeDistXZ(pos) >= npc.homeDistXZ(npc.blockPosition()) - 0.5D;
+    }
+
     private int drive(BlockPos pos, int accuracy, boolean fast, double walkSpeed) {
+        if (!pos.equals(target) && fenced(pos)) {
+            if (target != null) stop();
+            fencedCount++;
+            return FAILED;
+        }
         if (!pos.equals(target)) {
             target = pos.immutable();
             repath = 0;

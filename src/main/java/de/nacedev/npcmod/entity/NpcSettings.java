@@ -10,6 +10,13 @@ public final class NpcSettings {
     public static final int MAX_NAME = 48;
     public static final int MAX_SKIN = 30000;
     public static final int MAX_GREETING = 200;
+    /** Groesster einstellbarer Arbeitsradius (begrenzter Arbeitsbereich). */
+    public static final int MAX_RADIUS = 9999;
+
+    /** Arbeitsbereich: Standard (Spieler-NPCs unbegrenzt, alle anderen begrenzt). */
+    public static final int AREA_DEFAULT = -1;
+    public static final int AREA_LIMITED = 0;
+    public static final int AREA_UNLIMITED = 1;
 
     public static final int MODEL_AUTO = 0;
     public static final int MODEL_CLASSIC = 1;
@@ -32,6 +39,8 @@ public final class NpcSettings {
     public boolean dropItems = true;
     public NpcJob job = NpcJob.STAND;
     public int radius = 16;
+    /** Begrenzt (Umkreis 'radius' um die Heimat) oder unbegrenzt - siehe AREA_*. */
+    public int area = AREA_DEFAULT;
     public boolean sprint = false;
     public int mineY = 16;
     public String greeting = "";
@@ -39,6 +48,15 @@ public final class NpcSettings {
     public final Dialog dialog = new Dialog();
     /** Taetigkeiten, die ein Spieler-NPC ueberspringen soll (mit dem Zauberstab einstellbar). */
     public final java.util.Set<String> disabledSkills = new java.util.TreeSet<>();
+
+    /** Darf er ueberall hin (kein Arbeitsradius)? */
+    public boolean unlimited() {
+        return area == AREA_DEFAULT ? job == NpcJob.PLAYER : area == AREA_UNLIMITED;
+    }
+
+    public void setUnlimited(boolean free) {
+        area = free ? AREA_UNLIMITED : AREA_LIMITED;
+    }
 
     public boolean skillDisabled(String skill) {
         return disabledSkills.contains(skill);
@@ -66,6 +84,7 @@ public final class NpcSettings {
         t.putBoolean("DropItems", dropItems);
         t.putString("Job", job.id());
         t.putInt("Radius", radius);
+        t.putInt("Area", area);
         t.putBoolean("Sprint", sprint);
         t.putInt("MineY", mineY);
         t.putString("Greeting", greeting);
@@ -91,6 +110,7 @@ public final class NpcSettings {
         if (t.contains("DropItems")) dropItems = t.getBoolean("DropItems");
         if (t.contains("Job")) job = NpcJob.byId(t.getString("Job"));
         if (t.contains("Radius")) radius = t.getInt("Radius");
+        if (t.contains("Area")) area = t.getInt("Area");
         if (t.contains("Sprint")) sprint = t.getBoolean("Sprint");
         if (t.contains("MineY")) mineY = t.getInt("MineY");
         if (t.contains("Greeting")) greeting = Dialog.cut(t.getString("Greeting"), MAX_GREETING);
@@ -111,7 +131,8 @@ public final class NpcSettings {
         if (scale > 3.0F) scale = 3.0F;
         if (!(maxHealth >= 1.0F)) maxHealth = 1.0F;
         if (maxHealth > 1024.0F) maxHealth = 1024.0F;
-        radius = Math.max(2, Math.min(64, radius));
+        radius = Math.max(2, Math.min(MAX_RADIUS, radius));
+        if (area < AREA_DEFAULT || area > AREA_UNLIMITED) area = AREA_DEFAULT;
         mineY = Math.max(-60, Math.min(250, mineY));
         disabledSkills.removeIf(x -> {
             for (de.nacedev.npcmod.ai.Skill sk : de.nacedev.npcmod.ai.Skill.values()) if (sk.name().equals(x)) return false;

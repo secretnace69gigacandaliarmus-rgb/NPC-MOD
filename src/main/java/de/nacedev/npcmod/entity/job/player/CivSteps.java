@@ -584,7 +584,7 @@ final class CivSteps {
             if (job.pickTier() < tier) return null;
             ServerLevel level = job.level();
             PlaceMemory.Place p = job.npc().places().nearest(kind, job.npc().blockPosition(), level.dimension(), level.getGameTime());
-            if (p == null || p.pos.distSqr(job.npc().blockPosition()) > 96 * 96) return null;
+            if (p == null || p.pos.distSqr(job.npc().blockPosition()) > 96 * 96 || !job.inArea(p.pos)) return null;
             return new OreTrip(job, kind, ore, title, p.pos);
         }
 
@@ -936,7 +936,7 @@ final class CivSteps {
                 double ang = rnd.nextDouble() * Math.PI * 2.0D;
                 BlockPos c = o.offset(HouseBeauty.S / 2 + (int) (Math.cos(ang) * dist), 0, HouseBeauty.S / 2 + (int) (Math.sin(ang) * dist));
                 BlockPos ground = groundAt(level, c.getX(), c.getZ(), o.getY());
-                if (ground == null || Math.abs(ground.getY() - o.getY()) > 4) continue;
+                if (ground == null || Math.abs(ground.getY() - o.getY()) > 4 || !job.inArea(ground)) continue;
                 boolean ok = true;
                 for (BlockPos f : job.freeBuilds) {
                     if (f.distSqr(ground) < (size + 3) * (size + 3)) {
@@ -994,8 +994,8 @@ final class CivSteps {
             if (++timer > 4800 || got >= want) return got > 0 ? DONE : FAILED;
             if (target == null) {
                 if (!scanner.active()) scanner.start(npc.blockPosition(), 24, 8, 8);
-                target = scanner.step(level, (l, p, s) -> what.test(s) && BlockRules.passableAir(l.getBlockState(p.above()))
-                        || what.test(s) && !s.blocksMotion(), 600);
+                target = scanner.step(level, (l, p, s) -> job.inArea(p) && (what.test(s) && BlockRules.passableAir(l.getBlockState(p.above()))
+                        || what.test(s) && !s.blocksMotion()), 600);
                 if (target == null) {
                     if (!scanner.active()) {
                         // Hier gibt es nichts: an einen erinnerten Ort gehen oder weiter umsehen
@@ -1459,6 +1459,8 @@ final class CivSteps {
             this.walk.mayDig = false;
             double a = npc.getRandom().nextDouble() * Math.PI * 2.0D;
             int d = 40 + npc.getRandom().nextInt(40);
+            // Begrenztes Gebiet: nur bis kurz vor die Grenze
+            if (npc.workAreaActive()) d = Math.min(d, Math.max(4, npc.settings.radius - 3));
             BlockPos h = job.home();
             int x = h.getX() + (int) (Math.cos(a) * d), z = h.getZ() + (int) (Math.sin(a) * d);
             walk.setGoal(new BlockPos(x, npc.getBlockY(), z), 6, 40);
@@ -1521,11 +1523,15 @@ final class CivSteps {
         private int timer;
 
         Travel(PlayerJob job, BlockPos to, String title) {
+            this(job, to, title, 6);
+        }
+
+        Travel(PlayerJob job, BlockPos to, String title, int arrive) {
             this.job = job;
             this.npc = job.npc();
             this.title = title;
             this.walk = new LongWalk(npc, job.mover(), job.worker());
-            this.walk.setGoal(to, 6, 8);
+            this.walk.setGoal(to, arrive, 8);
         }
 
         @Override

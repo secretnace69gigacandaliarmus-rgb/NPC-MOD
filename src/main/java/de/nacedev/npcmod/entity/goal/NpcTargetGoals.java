@@ -47,7 +47,7 @@ public final class NpcTargetGoals {
 
         npc.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(npc, Player.class, 5, true, false,
                 e -> npc.settings.job == NpcJob.ATTACK
-                        && e.distanceToSqr(npc) <= sq(npc.settings.radius + 8)));
+                        && (npc.settings.unlimited() || e.distanceToSqr(npc) <= sq(npc.settings.radius + 8))));
 
         npc.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(npc, Mob.class, 5, true, false,
                 e -> wantsToFight(npc, e)));
@@ -64,7 +64,7 @@ public final class NpcTargetGoals {
         if (e instanceof NeutralMob neutral && !neutral.isAngry()) return false;
         NpcJob job = npc.settings.job;
         return switch (job) {
-            case GUARD -> e.blockPosition().distSqr(npc.getHome()) <= sq(npc.settings.radius);
+            case GUARD -> npc.settings.unlimited() || e.blockPosition().distSqr(npc.getHome()) <= sq(npc.settings.radius);
             case FOLLOW, PLAYER -> e.distanceToSqr(npc) <= 144.0D;
             case MINER, LUMBERJACK, FARMER -> npc.settings.defend && e.distanceToSqr(npc) <= 25.0D;
             default -> false;

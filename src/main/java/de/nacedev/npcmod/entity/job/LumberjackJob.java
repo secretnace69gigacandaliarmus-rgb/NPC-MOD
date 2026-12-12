@@ -23,7 +23,7 @@ import java.util.Map;
  * Holzfaeller: sucht Baeume im Arbeitsradius, faellt sie, sammelt Setzlinge/Aepfel und pflanzt nach.
  */
 public class LumberjackJob extends Job {
-    private final AreaScanner scanner = new AreaScanner();
+    private final WorkSearch search;
     private final TreeCutter cutter;
     private final ItemCollector collector;
     private final DepositRoutine deposit;
@@ -40,6 +40,11 @@ public class LumberjackJob extends Job {
         this.cutter = new TreeCutter(npc, mover, worker);
         this.collector = new ItemCollector(npc, mover);
         this.deposit = new DepositRoutine(npc, mover);
+        this.search = new WorkSearch(npc, mover, 6, 20);
+    }
+
+    public WorkSearch search() {
+        return search;
     }
 
     public int treesFelled() {
@@ -91,17 +96,15 @@ public class LumberjackJob extends Job {
         if (tickReplant()) return;
         if (collector.tick(10.0D)) return;
 
-        if (!scanner.active()) scanner.start(home(), npc.settings.radius, 6, 20);
         long now = level().getGameTime();
         blacklist.values().removeIf(t -> now - t > 6000L);
-        BlockPos base = scanner.step(level(), (lvl, pos, st) -> !blacklist.containsKey(pos) && TreeCutter.isTreeBase(lvl, pos, st), 96);
+        BlockPos base = search.step((lvl, pos, st) -> !blacklist.containsKey(pos) && TreeCutter.isTreeBase(lvl, pos, st), 96, "Zieht weiter und sucht Bäume");
         if (base != null) {
             noChestWarned = false;
             cutter.begin(base);
-            scanner.stop();
             return;
         }
-        if (!scanner.active()) {
+        if (search.exhausted()) {
             // Keine Baeume: Sachen wegbringen und an der Heimat warten
             if (Inv.count(npc.getInventory(), s -> s.is(ItemTags.LOGS)) > 0 && !noChestWarned) {
                 depositing = true;
@@ -109,8 +112,8 @@ public class LumberjackJob extends Job {
                 noChestWarned = true;
                 return;
             }
-            idleTimer = 100;
-            idleAtHome("Keine Bäume in der Nähe");
+            idleTimer = search.roaming() ? 600 : 100;
+            idleAtHome(search.roaming() ? "Findet gerade keine Bäume mehr" : "Keine Bäume in der Nähe");
         }
     }
 
