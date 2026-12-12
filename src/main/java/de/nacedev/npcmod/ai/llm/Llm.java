@@ -261,7 +261,10 @@ public final class Llm {
                         .append(Component.literal("Kein Sprachmodell erreichbar (" + why + "). Für eigene Worte und Gedanken der NPCs: "
                                 + "Ollama installieren (ollama.com) und \"ollama pull " + model() + "\" ausführen. "
                                 + "Abschalten/ändern: config/npcmod-common.toml [ki].").withStyle(ChatFormatting.GRAY));
-                for (ServerPlayer p : s.getPlayerList().getPlayers()) if (s.getPlayerList().isOp(p.getGameProfile())) p.sendSystemMessage(msg);
+                for (ServerPlayer p : s.getPlayerList().getPlayers()) {
+                    // Operatoren - und im Einzelspieler immer der Spieler selbst (auch ohne Cheats)
+                    if (s.getPlayerList().isOp(p.getGameProfile()) || s.isSingleplayerOwner(p.getGameProfile())) p.sendSystemMessage(msg);
+                }
             });
         }
     }
