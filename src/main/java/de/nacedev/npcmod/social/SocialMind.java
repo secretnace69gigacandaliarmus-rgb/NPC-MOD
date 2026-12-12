@@ -75,6 +75,8 @@ public final class SocialMind {
     long lastAttackedAt;
     final Map<UUID, Long> provokedBy = new HashMap<>();
     final Map<UUID, Long> attackedByMe = new HashMap<>();
+    /** Kaempfe, die ICH angefangen habe (nur dann ist der Gegenschlag des anderen "verdient"). */
+    final Map<UUID, Long> startedByMe = new HashMap<>();
     /** Wann ich zuletzt einen Angriff von ... beobachtet habe (damit nicht jeder Schlag einzeln zaehlt). */
     final Map<UUID, Long> witnessed = new HashMap<>();
 
@@ -368,7 +370,8 @@ public final class SocialMind {
         long now = now();
         endTalk();
         Relation r = relation(attacker);
-        boolean retaliation = recently(attackedByMe, attacker.getUUID(), 300L);
+        // Nur wenn ICH angefangen habe, ist sein Schlag ein Gegenschlag - wer sich gegen einen Angreifer wehrt, macht ihn nicht unschuldig
+        boolean retaliation = recently(attackedByMe, attacker.getUUID(), 300L) && recently(startedByMe, attacker.getUUID(), 600L);
         boolean war = atWarWith(attacker);
         boolean wasClose = isAlly(attacker.getUUID()) || r.friend();
         float anger = (8.0F + amount * 2.5F) * (1.15F - traits.kindness * 0.4F);
@@ -401,6 +404,7 @@ public final class SocialMind {
         long now = now();
         boolean first = !recently(attackedByMe, victim.getUUID(), 300L);
         attackedByMe.put(victim.getUUID(), now);
+        if (first && !wasProvokedBy(victim)) startedByMe.put(victim.getUUID(), now);
         if (first && !wasProvokedBy(victim) && !atWarWith(victim)) {
             badDeeds++;
             if (isAlly(victim.getUUID())) remember(Memory.Kind.I_BETRAYED, victim.getUUID(), SocialWorld.nameOf(victim), null, "");
@@ -669,6 +673,7 @@ public final class SocialMind {
         provokedBy.values().removeIf(t -> now - t > DAY);
         witnessed.values().removeIf(t -> now - t > 1200L);
         attackedByMe.values().removeIf(t -> now - t > DAY);
+        startedByMe.values().removeIf(t -> now - t > DAY);
         Alliance a = alliance();
         if (a != null) {
             a.members.put(id(), name());

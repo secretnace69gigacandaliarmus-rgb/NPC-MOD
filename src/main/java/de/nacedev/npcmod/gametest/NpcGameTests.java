@@ -1047,6 +1047,7 @@ public final class NpcGameTests {
         long old = 33578L;
         helper.assertTrue(params >= old * 100L, "Großhirn nicht 100x so groß: " + params);
         de.nacedev.npcmod.ai.BigBrain bb = new de.nacedev.npcmod.ai.BigBrain();
+        bb.ready = true;
         java.util.Random r = new java.util.Random(5L);
         // Zwei Lagen, die sich nur darin unterscheiden, was er SIEHT (Lava vor ihm oder Baeume)
         long[] lava = new long[de.nacedev.npcmod.ai.Perception.WORDS], trees = new long[de.nacedev.npcmod.ai.Perception.WORDS];
@@ -1085,7 +1086,9 @@ public final class NpcGameTests {
     @GameTest(template = "field", timeoutTicks = 1600, batch = "freebuild")
     public static void buildsWhatItFeelsLike(GameTestHelper helper) {
         helper.getLevel().setDayTime(1000);
-        NpcEntity npc = social(helper, new BlockPos(18, 6, 8), "Baumeister", false, 0.6F, 0.5F, 0.5F, 0.5F, 0.3F, 0.6F, 0.5F);
+        NpcEntity npc = npc(helper, new BlockPos(18, 6, 8), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
         npc.mind().debugNoSocial = true;
         npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));
         npc.getInventory().addItem(new ItemStack(Items.TORCH, 8));
@@ -1147,6 +1150,7 @@ public final class NpcGameTests {
         player.setPos(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
         int[] before = {0};
         boolean[] thinking = {false};
+        String[] reply = {null};
         helper.runAfterDelay(2, () -> {
             before[0] = n.repliesSent;
             helper.assertTrue(de.nacedev.npcmod.ai.llm.Voice.canSpeak(n), "Sprachmodell nicht benutzbar: " + de.nacedev.npcmod.ai.llm.Llm.state());
@@ -1154,14 +1158,15 @@ public final class NpcGameTests {
             helper.assertTrue(n.repliesSent == before[0], "Antwort kam sofort statt vom Sprachmodell");
         });
         helper.onEachTick(() -> {
-            if (!thinking[0] && n.repliesSent > before[0] && n.npcBrain().job() instanceof PlayerJob pj) {
+            if (reply[0] == null && before[0] >= 0 && n.repliesSent > before[0]) reply[0] = n.getSpeech();
+            if (!thinking[0] && reply[0] != null && n.npcBrain().job() instanceof PlayerJob pj) {
                 thinking[0] = true;
                 pj.thoughts.debugThink(pj, "");
             }
         });
         helper.succeedWhen(() -> {
-            helper.assertTrue(n.repliesSent > before[0], "Noch keine Antwort (" + de.nacedev.npcmod.ai.llm.Llm.state() + ")");
-            String said = n.getSpeech();
+            helper.assertTrue(reply[0] != null, "Noch keine Antwort (" + de.nacedev.npcmod.ai.llm.Llm.state() + ")");
+            String said = reply[0];
             helper.assertTrue(said.equals("Mir geht's gut, danke! Ich hacke gerade Holz für mein Haus."), "Antwort nicht richtig übernommen: " + said);
             String req = requests.isEmpty() ? "" : requests.get(0);
             helper.assertTrue(req.contains("Nace") && req.contains("wie geht es dir") && req.contains("Max") && req.contains("test-modell"),
