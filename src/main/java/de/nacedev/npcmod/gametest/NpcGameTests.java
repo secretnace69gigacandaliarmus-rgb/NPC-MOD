@@ -870,10 +870,10 @@ public final class NpcGameTests {
     }
 
     @GameTest(template = "flat", timeoutTicks = 200, batch = "sociallearn")
-    public static void learnsFromDeath(GameTestHelper helper) {
+    public static void understandsHowItDied(GameTestHelper helper) {
         NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Lena", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
         n.mind().debugNoSocial = true;
-        double before = n.mind().xp.allowedDrop();
+        float lifetime = n.aiBrain().lifetimeReward;
         helper.runAfterDelay(2, () -> n.hurt(n.damageSources().fall(), 1000.0F));
         helper.runAfterDelay(20, () -> n.hurt(n.damageSources().lava(), 1000.0F));
         helper.runAfterDelay(40, () -> {
@@ -881,29 +881,304 @@ public final class NpcGameTests {
             helper.assertTrue(n.isAlive(), "Nicht wieder aufgetaucht");
             helper.assertTrue(xp.deaths(de.nacedev.npcmod.social.Experience.Cause.FALL) == 1 && xp.deaths(de.nacedev.npcmod.social.Experience.Cause.LAVA) == 1,
                     "Todesursachen nicht erkannt: " + xp.lastDeath);
-            helper.assertTrue(xp.allowedDrop() < before, "Springt immer noch genauso tief");
-            helper.assertTrue(xp.cautionLava >= 0.4F, "Keine Vorsicht bei Lava gelernt");
-            helper.assertTrue(xp.lessons().size() >= 2 && xp.balance < 0.0F, "Keine Lektionen: " + xp.lessons());
-            NpcMod.LOGGER.info("[NpcTest] Aus dem Tod gelernt: {}", xp.lessons());
+            // Keine fest programmierten Lektionen mehr: nur die Strafe, aus der die Gehirne selbst lernen
+            helper.assertTrue(n.aiBrain().lifetimeReward < lifetime - 5.0F, "Tod wurde nicht bestraft");
+            helper.assertTrue(xp.cautionLava == 0.0F && xp.lessons().isEmpty(), "Feste Lektion gesetzt: " + xp.lessons());
+            NpcMod.LOGGER.info("[NpcTest] Versteht, wie er gestorben ist: {} (Strafe {})", xp.lastDeath, n.aiBrain().lifetimeReward - lifetime);
             cleanup(n);
             helper.succeed();
         });
     }
 
-    @GameTest(template = "flat", timeoutTicks = 200, batch = "socialflee")
-    public static void retreatsWhenBadlyHurt(GameTestHelper helper) {
-        NpcEntity n = social(helper, new BlockPos(10, 3, 10), "Fritz", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+    @GameTest(template = "flat", timeoutTicks = 20, batch = "combatlearn")
+    public static void combatBrainLearnsWhenToRetreat(GameTestHelper helper) {
+        net.minecraft.util.RandomSource rnd = net.minecraft.util.RandomSource.create(3L);
+        de.nacedev.npcmod.ai.CombatBrain cb = new de.nacedev.npcmod.ai.CombatBrain(rnd);
+        int atk = de.nacedev.npcmod.ai.CombatBrain.Move.ATTACK.ordinal(), ret = de.nacedev.npcmod.ai.CombatBrain.Move.RETREAT.ordinal();
+        // Lage A: fast tot, Gegner ein Boss. Lage B: gesund, Gegner schwach.
+        float[] boss = new float[de.nacedev.npcmod.ai.CombatBrain.IN], weak = new float[de.nacedev.npcmod.ai.CombatBrain.IN];
+        boss[0] = weak[0] = 1.0F;
+        boss[1] = 0.15F;
+        boss[11] = 1.0F;
+        boss[12] = 1.0F;
+        boss[21 + de.nacedev.npcmod.ai.CombatBrain.Foe.BOSS.ordinal()] = 1.0F;
+        weak[1] = 1.0F;
+        weak[11] = 0.2F;
+        weak[12] = 0.4F;
+        weak[21 + de.nacedev.npcmod.ai.CombatBrain.Foe.MELEE.ordinal()] = 1.0F;
+        boolean[] ok = new boolean[de.nacedev.npcmod.ai.CombatBrain.OUT];
+        ok[atk] = ok[ret] = true;
+        float[] prior = new float[de.nacedev.npcmod.ai.CombatBrain.OUT];
+        prior[atk] = 0.5F;
+        // Erfahrung: gegen den Boss weiterkaempfen = sterben, zurueckziehen = ueberleben; gegen den Schwachen gewinnt man
+        for (int i = 0; i < 1500; i++) {
+            boolean b = i % 2 == 0;
+            float[] s = b ? boss : weak;
+            int a = cb.choose(s, ok, prior, rnd, null);
+            float r = a == ret ? -0.2F : b ? -10.0F : 6.0F;
+            cb.remember(s, a, r, null, null, true, rnd);
+        }
+        float[] qb = cb.net.forward(boss), qw = cb.net.forward(weak);
+        helper.assertTrue(qb[ret] > qb[atk], "Hat nicht gelernt, sich vor dem Boss zurückzuziehen: Q " + qb[atk] + "/" + qb[ret]);
+        helper.assertTrue(qw[atk] > qw[ret], "Hat nicht gelernt, den Schwachen zu besiegen: Q " + qw[atk] + "/" + qw[ret]);
+        de.nacedev.npcmod.ai.CombatBrain copy = new de.nacedev.npcmod.ai.CombatBrain(net.minecraft.util.RandomSource.create(1L));
+        copy.load(cb.save());
+        helper.assertTrue(Math.abs(copy.net.forward(boss)[ret] - qb[ret]) < 1.0E-4F, "Kampf-Gehirn nicht gespeichert");
+        NpcMod.LOGGER.info("[NpcTest] Kampf-Gehirn hat selbst gelernt: Boss -> Rückzug (Q {}/{}), Schwacher -> Angriff (Q {}/{}), {} Werte",
+                qb[ret], qb[atk], qw[atk], qw[ret], cb.parameters());
+        helper.succeed();
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 600, batch = "combatlive")
+    public static void playerModeFightsWithCombatBrain(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Kämpfer", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.9F);
         n.mind().debugNoSocial = true;
-        Husk husk = helper.spawn(EntityType.HUSK, new BlockPos(13, 3, 10));
-        husk.setNoAi(true);
+        n.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        n.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        Husk husk = helper.spawn(EntityType.HUSK, new BlockPos(9, 3, 5));
+        de.nacedev.npcmod.ai.CombatBrain cb = de.nacedev.npcmod.ai.SharedBrains.combat();
+        long before = cb == null ? 0L : cb.decisions;
+        helper.succeedWhen(() -> {
+            helper.assertTrue(cb != null, "Kein Kampf-Gehirn");
+            helper.assertTrue(!husk.isAlive(), "Wüstenzombie lebt noch" + info(helper, n));
+            helper.assertTrue(cb.decisions > before, "Kampf-Gehirn hat nicht entschieden");
+            NpcMod.LOGGER.info("[NpcTest] Kampf mit dem Kampf-Gehirn gewonnen ({} Züge, zuletzt: {}, Leben {})", cb.decisions - before,
+                    n.combatGoal != null ? n.combatGoal.lastMove : "?", n.getHealth());
+            cleanup(n);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 200, batch = "mobtarget")
+    public static void monstersTreatPlayerNpcsLikePlayers(GameTestHelper helper) {
+        helper.getLevel().setDayTime(18000);
+        NpcEntity n = social(helper, new BlockPos(3, 3, 3), "Opfer", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        n.mind().debugNoSocial = true;
+        n.settings.invulnerable = true;
+        n.applySettings(false);
+        net.minecraft.world.entity.monster.Zombie zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(10, 3, 3));
+        net.minecraft.world.entity.monster.Creeper creeper = helper.spawn(EntityType.CREEPER, new BlockPos(3, 3, 11));
+        helper.succeedWhen(() -> {
+            helper.assertTrue(zombie.getTarget() == n, "Zombie greift den Spieler-NPC nicht an");
+            helper.assertTrue(creeper.getTarget() == n, "Creeper geht nicht auf den Spieler-NPC los");
+            NpcMod.LOGGER.info("[NpcTest] Monster behandeln Spieler-NPCs wie Spieler (Zombie und Creeper)");
+            cleanup(n, zombie, creeper);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 100, batch = "chatorder")
+    public static void answersOnlyAfterThePlayer(GameTestHelper helper) {
+        NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Max", false, 0.7F, 0.7F, 0.7F, 0.3F, 0.3F, 0.7F, 0.5F);
+        n.mind().debugNoSocial = true;
+        net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Nace"));
+        BlockPos p = helper.absolutePos(new BlockPos(7, 3, 5));
+        player.setPos(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
+        helper.getLevel().addFreshEntity(player);
+        int[] before = {0};
         helper.runAfterDelay(2, () -> {
-            n.setHealth(4.0F);
-            n.setTarget(husk);
+            before[0] = n.repliesSent;
+            de.nacedev.npcmod.event.ServerEvents.scheduleChat(player, "Max wie gehts dir?");
+            // Im selben Moment (waehrend der Spieler-Nachricht) darf noch keine Antwort da sein
+            helper.assertTrue(n.repliesSent == before[0], "Antwortet schon, bevor die Nachricht des Spielers im Chat steht");
         });
         helper.succeedWhen(() -> {
-            helper.assertTrue(n.isFleeing(), "Zieht sich nicht zurück");
-            NpcMod.LOGGER.info("[NpcTest] Rückzug bei wenig Leben");
-            cleanup(n, husk);
+            helper.assertTrue(n.repliesSent > before[0], "Keine Antwort");
+            NpcMod.LOGGER.info("[NpcTest] Antwortet erst nach dem Spieler: \"{}\"", n.getSpeech());
+            player.discard();
+            cleanup(n);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 400, batch = "hunger")
+    public static void hungerWorksLikeAPlayer(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Hungrig", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        n.mind().debugNoSocial = true;
+        helper.runAfterDelay(2, () -> {
+            n.setHealth(10.0F);
+            n.hunger.food = 20;
+            n.hunger.saturation = 5.0F;
+        });
+        float[] healed = {-1.0F};
+        helper.runAfterDelay(100, () -> {
+            healed[0] = n.getHealth();
+            helper.assertTrue(healed[0] > 10.0F, "Heilt nicht mit vollem Magen: " + healed[0]);
+            n.hunger.food = 0;
+            n.hunger.saturation = 0.0F;
+            n.setHealth(20.0F);
+        });
+        helper.runAfterDelay(380, () -> {
+            helper.assertTrue(n.getHealth() < 20.0F, "Verhungert nicht mit leerem Magen");
+            n.hunger.eat(6, 0.6F);
+            helper.assertTrue(n.hunger.food == 6, "Essen füllt den Hunger nicht");
+            NpcMod.LOGGER.info("[NpcTest] Hunger wie ein Spieler: heilt satt ({} Leben), hungert leer ({} Leben)", healed[0], n.getHealth());
+            cleanup(n);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 40, batch = "skilltoggle")
+    public static void wandCanSwitchOffActivities(GameTestHelper helper) {
+        NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Sperre", false, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F, 0.5F);
+        n.mind().debugNoSocial = true;
+        n.getInventory().addItem(new ItemStack(Items.WOODEN_AXE));
+        helper.runAfterDelay(2, () -> {
+            PlayerJob pj = (PlayerJob) n.npcBrain().job();
+            boolean[] before = pj.allowedSkillsPublic();
+            helper.assertTrue(before[de.nacedev.npcmod.ai.Skill.WOOD.ordinal()], "Holz sammeln war gar nicht möglich");
+            n.settings.setSkillDisabled("WOOD", true);
+            n.settings.setSkillDisabled("EXPLORE", true);
+            de.nacedev.npcmod.entity.NpcSettings copy = new de.nacedev.npcmod.entity.NpcSettings();
+            copy.load(n.settings.save());
+            helper.assertTrue(copy.skillDisabled("WOOD") && copy.skillDisabled("EXPLORE") && !copy.skillDisabled("STONE"), "Sperre nicht gespeichert");
+            boolean[] after = pj.allowedSkillsPublic();
+            helper.assertTrue(!after[de.nacedev.npcmod.ai.Skill.WOOD.ordinal()] && !after[de.nacedev.npcmod.ai.Skill.EXPLORE.ordinal()],
+                    "Gesperrte Tätigkeit ist noch erlaubt");
+            NpcMod.LOGGER.info("[NpcTest] Tätigkeiten mit dem Zauberstab gesperrt: {}", n.settings.disabledSkills);
+            cleanup(n);
+            helper.succeed();
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 200, batch = "bigbrain")
+    public static void bigBrainIsHundredTimesBiggerAndLearns(GameTestHelper helper) {
+        long params = de.nacedev.npcmod.ai.BigBrain.parameters();
+        long old = 33578L;
+        helper.assertTrue(params >= old * 100L, "Großhirn nicht 100x so groß: " + params);
+        de.nacedev.npcmod.ai.BigBrain bb = new de.nacedev.npcmod.ai.BigBrain();
+        java.util.Random r = new java.util.Random(5L);
+        // Zwei Lagen, die sich nur darin unterscheiden, was er SIEHT (Lava vor ihm oder Baeume)
+        long[] lava = new long[de.nacedev.npcmod.ai.Perception.WORDS], trees = new long[de.nacedev.npcmod.ai.Perception.WORDS];
+        for (int i = 0; i < 120; i++) {
+            int v = r.nextInt(de.nacedev.npcmod.ai.Perception.VOXELS);
+            lava[(2 * de.nacedev.npcmod.ai.Perception.VOXELS + v) >>> 6] |= 1L << ((2 * de.nacedev.npcmod.ai.Perception.VOXELS + v) & 63);
+            int w = r.nextInt(de.nacedev.npcmod.ai.Perception.VOXELS);
+            trees[(3 * de.nacedev.npcmod.ai.Perception.VOXELS + w) >>> 6] |= 1L << ((3 * de.nacedev.npcmod.ai.Perception.VOXELS + w) & 63);
+        }
+        float[] senses = new float[de.nacedev.npcmod.ai.BigBrain.SENSES];
+        senses[0] = 1.0F;
+        de.nacedev.npcmod.ai.BigBrain.State a = new de.nacedev.npcmod.ai.BigBrain.State(lava, senses), b = new de.nacedev.npcmod.ai.BigBrain.State(trees, senses);
+        int wood = de.nacedev.npcmod.ai.Skill.WOOD.ordinal(), explore = de.nacedev.npcmod.ai.Skill.EXPLORE.ordinal();
+        float[] hurt = new float[de.nacedev.npcmod.ai.BigBrain.PRED];
+        hurt[0] = -0.8F;
+        float[] nothing = new float[de.nacedev.npcmod.ai.BigBrain.PRED];
+        float before = bb.surprise(a, wood, hurt);
+        long t0 = System.currentTimeMillis();
+        for (int i = 0; i < 240; i++) {
+            bb.learnNow(a, wood, -3.0F, hurt);
+            bb.learnNow(a, explore, 1.0F, nothing);
+            bb.learnNow(b, wood, 2.0F, nothing);
+            bb.learnNow(b, explore, 0.0F, nothing);
+        }
+        long ms = System.currentTimeMillis() - t0;
+        float[] qa = bb.q(a), qb = bb.q(b);
+        float after = bb.surprise(a, wood, hurt);
+        helper.assertTrue(qa[explore] > qa[wood] && qb[wood] > qb[explore], "Großhirn unterscheidet die Lagen nicht: " + qa[wood] + "/" + qa[explore] + " | " + qb[wood] + "/" + qb[explore]);
+        helper.assertTrue(after < before * 0.5F, "Vorhersage lernt nicht: " + before + " -> " + after);
+        de.nacedev.npcmod.ai.BigBrain shared = de.nacedev.npcmod.ai.SharedBrains.bigAny();
+        NpcMod.LOGGER.info("[NpcTest] Großhirn: {} Werte ({}x), sieht Lava/Bäume: Q {}/{} | {}/{}, Überraschung {} -> {}, 960 Lernschritte in {} ms, gemeinsames Großhirn: {}",
+                params, params / old, qa[wood], qa[explore], qb[wood], qb[explore], before, after, ms, shared == null ? "lädt" : shared.status);
+        helper.succeed();
+    }
+
+    @GameTest(template = "field", timeoutTicks = 1600, batch = "freebuild")
+    public static void buildsWhatItFeelsLike(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = social(helper, new BlockPos(18, 6, 8), "Baumeister", false, 0.6F, 0.5F, 0.5F, 0.5F, 0.3F, 0.6F, 0.5F);
+        npc.mind().debugNoSocial = true;
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));
+        npc.getInventory().addItem(new ItemStack(Items.TORCH, 8));
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugSetHouse(helper.absolutePos(new BlockPos(14, 6, 14)));
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.BUILD;
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            helper.assertTrue(pj.freeBuildCount() >= 1, "Noch nichts Eigenes gebaut" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Frei gebaut, worauf er Lust hatte: {} ({} Bauwerk(e))", pj.lastFreeBuildName(), pj.freeBuildCount());
+            pj.debugForce = null;
+            cleanup(npc);
+        });
+    }
+
+    /**
+     * Sprachmodell-Anbindung von Anfang bis Ende: ein kleiner Test-Server im Spiel spielt das Sprachmodell (wie Ollama).
+     * Geprueft wird der echte Weg: Anfrage mit Charakter + Lage + Nachricht, Antwort kommt spaeter, wird aufgeraeumt
+     * (Denk-Block, Name davor) und NACH der Nachricht des Spielers gesagt; eigenes Nachdenken liefert Gedanke + Vorschlag.
+     */
+    @GameTest(template = "flat", timeoutTicks = 600, batch = "llm")
+    public static void ownWordsAndThoughtsViaLanguageModel(GameTestHelper helper) {
+        java.util.List<String> requests = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        com.sun.net.httpserver.HttpServer http;
+        try {
+            http = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        } catch (java.io.IOException e) {
+            throw new net.minecraft.gametest.framework.GameTestAssertException("Test-Server startet nicht: " + e);
+        }
+        http.createContext("/v1/chat/completions", ex -> {
+            String body = new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            requests.add(body);
+            String content = body.contains("als_naechstes")
+                    ? "{\\\"gedanke\\\": \\\"Mir ist kalt und ich habe kaum Holz. Ich sollte Holz sammeln.\\\", \\\"als_naechstes\\\": \\\"WOOD\\\", \\\"sagen\\\": \\\"\\\"}"
+                    : "<think>Er fragt, wie es mir geht.</think>Max: Mir geht's gut, danke! Ich hacke gerade Holz für mein Haus.";
+            String json = "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"" + content + "\"}}]}";
+            try {
+                Thread.sleep(300L);
+            } catch (InterruptedException ignored) {
+            }
+            byte[] out = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ex.getResponseHeaders().add("Content-Type", "application/json");
+            ex.sendResponseHeaders(200, out.length);
+            ex.getResponseBody().write(out);
+            ex.close();
+        });
+        http.start();
+        de.nacedev.npcmod.ai.llm.Llm.testUrl = "http://127.0.0.1:" + http.getAddress().getPort() + "/v1/chat/completions";
+        de.nacedev.npcmod.ai.llm.Llm.testModel = "test-modell";
+        de.nacedev.npcmod.ai.llm.Llm.resetForTest();
+        helper.getLevel().setDayTime(1000);
+        NpcEntity n = social(helper, new BlockPos(5, 3, 5), "Max", false, 0.8F, 0.7F, 0.7F, 0.3F, 0.3F, 0.8F, 0.6F);
+        n.mind().debugNoSocial = true;
+        n.addTag(de.nacedev.npcmod.ai.llm.Llm.TEST_TAG);
+        net.minecraft.server.level.ServerPlayer player = new net.minecraft.server.level.ServerPlayer(helper.getLevel().getServer(), helper.getLevel(),
+                new com.mojang.authlib.GameProfile(UUID.randomUUID(), "Nace"));
+        BlockPos p = helper.absolutePos(new BlockPos(7, 3, 5));
+        player.setPos(p.getX() + 0.5D, p.getY(), p.getZ() + 0.5D);
+        int[] before = {0};
+        boolean[] thinking = {false};
+        helper.runAfterDelay(2, () -> {
+            before[0] = n.repliesSent;
+            helper.assertTrue(de.nacedev.npcmod.ai.llm.Voice.canSpeak(n), "Sprachmodell nicht benutzbar: " + de.nacedev.npcmod.ai.llm.Llm.state());
+            de.nacedev.npcmod.event.ServerEvents.handleChat(player, "Max, wie geht es dir?");
+            helper.assertTrue(n.repliesSent == before[0], "Antwort kam sofort statt vom Sprachmodell");
+        });
+        helper.onEachTick(() -> {
+            if (!thinking[0] && n.repliesSent > before[0] && n.npcBrain().job() instanceof PlayerJob pj) {
+                thinking[0] = true;
+                pj.thoughts.debugThink(pj, "");
+            }
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(n.repliesSent > before[0], "Noch keine Antwort (" + de.nacedev.npcmod.ai.llm.Llm.state() + ")");
+            String said = n.getSpeech();
+            helper.assertTrue(said.equals("Mir geht's gut, danke! Ich hacke gerade Holz für mein Haus."), "Antwort nicht richtig übernommen: " + said);
+            String req = requests.isEmpty() ? "" : requests.get(0);
+            helper.assertTrue(req.contains("Nace") && req.contains("wie geht es dir") && req.contains("Max") && req.contains("test-modell"),
+                    "Anfrage ohne Nachricht/Charakter: " + req);
+            PlayerJob pj = (PlayerJob) n.npcBrain().job();
+            helper.assertTrue(pj.thoughts.suggestion == de.nacedev.npcmod.ai.Skill.WOOD && pj.thoughts.thought.contains("Holz"),
+                    "Kein eigener Gedanke: '" + pj.thoughts.thought + "' Vorschlag " + pj.thoughts.suggestion);
+            boolean[] ok = pj.allowedSkillsPublic();
+            float[] adv = pj.thoughts.advice(ok, helper.getLevel().getGameTime());
+            helper.assertTrue(!ok[de.nacedev.npcmod.ai.Skill.WOOD.ordinal()] || adv != null && adv[de.nacedev.npcmod.ai.Skill.WOOD.ordinal()] > 0.0F,
+                    "Gedanke beeinflusst die Entscheidung nicht");
+            NpcMod.LOGGER.info("[NpcTest] Sprachmodell-Anbindung: Antwort \"{}\", Gedanke \"{}\" -> {} ({} Anfragen, {} Zeichen Kontext)",
+                    said, pj.thoughts.thought, pj.thoughts.suggestion, requests.size(), req.length());
+            de.nacedev.npcmod.ai.llm.Llm.testUrl = null;
+            de.nacedev.npcmod.ai.llm.Llm.testModel = null;
+            http.stop(0);
+            cleanup(n);
         });
     }
 

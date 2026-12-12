@@ -318,6 +318,8 @@ final class PlayerSteps {
         private int phase;
         private int timer;
         private ItemStack previous = ItemStack.EMPTY;
+        @javax.annotation.Nullable
+        private FoodProperties fp0;
 
         Eat(PlayerJob job) {
             this.job = job;
@@ -342,9 +344,15 @@ final class PlayerSteps {
                 return RUNNING;
             }
             ItemStack food = npc.getMainHandItem();
+            if (fp0 == null) fp0 = food.getFoodProperties(npc);
             if (npc.isUsingItem() && ++timer < 60) return RUNNING;
-            FoodProperties fp = food.getFoodProperties(npc);
-            npc.heal(fp != null ? Math.max(2, fp.getNutrition()) : 2);
+            FoodProperties fp = fp0 != null ? fp0 : food.getFoodProperties(npc);
+            if (npc.isPlayerMode()) {
+                // Wie ein Spieler: Essen fuellt den Hunger, geheilt wird ueber den vollen Magen
+                if (fp != null) npc.hunger.eat(fp.getNutrition(), fp.getSaturationModifier());
+            } else {
+                npc.heal(fp != null ? Math.max(2, fp.getNutrition()) : 2);
+            }
             if (npc.isUsingItem()) {
                 npc.stopUsingItem();
                 if (!food.isEmpty() && fp != null) food.shrink(1);

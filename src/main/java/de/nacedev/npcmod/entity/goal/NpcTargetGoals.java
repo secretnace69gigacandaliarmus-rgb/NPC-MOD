@@ -24,7 +24,8 @@ public final class NpcTargetGoals {
             @Override
             public boolean canUse() {
                 NpcJob j = npc.settings.job;
-                return j != NpcJob.STAND && j != NpcJob.PATROL && j != NpcJob.ATTACK && super.canUse();
+                // Spieler-NPCs lernen selbst, wie sie mit Creepern umgehen (Kampf-Gehirn)
+                return j != NpcJob.STAND && j != NpcJob.PATROL && j != NpcJob.ATTACK && j != NpcJob.PLAYER && super.canUse();
             }
         });
 
@@ -43,13 +44,6 @@ public final class NpcTargetGoals {
         });
 
         npc.targetSelector.addGoal(2, new SocialTargetGoal(npc));
-        // Gelernt: wer schon einmal von einem Creeper erwischt wurde, haelt viel mehr Abstand
-        npc.goalSelector.addGoal(1, new AvoidEntityGoal<>(npc, Creeper.class, 12.0F, 1.0D, 1.3D) {
-            @Override
-            public boolean canUse() {
-                return npc.settings.job == NpcJob.PLAYER && npc.mind().xp.cautionCreeper >= 0.4F && super.canUse();
-            }
-        });
 
         npc.targetSelector.addGoal(2, new NearestAttackableTargetGoal<>(npc, Player.class, 5, true, false,
                 e -> npc.settings.job == NpcJob.ATTACK
@@ -64,7 +58,9 @@ public final class NpcTargetGoals {
     }
 
     public static boolean wantsToFight(NpcEntity npc, LivingEntity e) {
-        if (!(e instanceof Enemy) || e instanceof Creeper) return false;
+        if (!(e instanceof Enemy)) return false;
+        // Spieler-NPCs stellen sich auch Creepern (wie man mit ihnen umgeht, lernt das Kampf-Gehirn selbst)
+        if (e instanceof Creeper) return npc.settings.job == NpcJob.PLAYER && e.distanceToSqr(npc) <= 100.0D;
         if (e instanceof NeutralMob neutral && !neutral.isAngry()) return false;
         NpcJob job = npc.settings.job;
         return switch (job) {

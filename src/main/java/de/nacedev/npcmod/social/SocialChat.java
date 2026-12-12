@@ -147,15 +147,14 @@ public final class SocialChat {
         if (any(t, "gestorben", "warum tot", "wie bist du gestorben", "woran")) {
             Experience xp = m.xp;
             if (xp.lastDeath == null) return "Ich bin noch nie gestorben!";
-            List<String> ls = xp.lessons();
-            return "Zuletzt: " + xp.lastDeath + ". Insgesamt " + xp.totalDeaths() + " Mal gestorben." + (ls.isEmpty() ? "" : " Gelernt habe ich: " + ls.get(ls.size() - 1));
+            return "Zuletzt: " + xp.lastDeath + ". Insgesamt " + xp.totalDeaths() + " Mal gestorben.";
         }
         if (any(t, "gelernt", "lektion", "erfahrung", "level", "stufe", "was weißt du", "was weisst du")) {
             Experience xp = m.xp;
-            List<String> ls = xp.lessons();
             String learned = m.learnedSummary();
-            return "Erfahrungsstufe " + xp.level() + ". " + (ls.isEmpty() ? "Noch keine schlimmen Fehler gemacht." : "Lektionen: " + String.join(" ", ls.subList(Math.max(0, ls.size() - 3), ls.size())))
-                    + (learned.isEmpty() ? "" : " " + learned + ".");
+            String brain = npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob pj ? pj.skillRanking(true) : "";
+            return "Erfahrungsstufe " + xp.level() + ". Ich habe schon " + npc.aiBrain().decisions + " Entscheidungen getroffen."
+                    + (brain.isEmpty() ? "" : " Am meisten lohnt sich bisher: " + brain + ".") + (learned.isEmpty() ? "" : " " + learned + ".");
         }
         // Ziel, Gehirn, Haus, Familie, Geld
         if (any(t, "dein ziel", "was ist dein ziel", "was hast du vor", "drache", "ender")) {

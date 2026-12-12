@@ -5,12 +5,6 @@ import de.nacedev.npcmod.entity.NpcEntity;
 import de.nacedev.npcmod.entity.NpcJob;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
-import net.minecraft.world.entity.monster.AbstractIllager;
-import net.minecraft.world.entity.monster.AbstractSkeleton;
-import net.minecraft.world.entity.monster.Monster;
-import net.minecraft.world.entity.monster.Spider;
-import net.minecraft.world.entity.monster.Zombie;
 import net.minecraftforge.event.ServerChatEvent;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -31,27 +25,31 @@ public final class ServerEvents {
         String text = event.getRawText();
         MinecraftServer server = player.getServer();
         if (server == null || text == null || text.isBlank()) return;
-        server.execute(() -> {
-            List<NpcEntity> npcs = player.level().getEntitiesOfClass(NpcEntity.class, player.getBoundingBox().inflate(48.0D));
-            for (NpcEntity npc : npcs) {
-                if (!npc.isAlive()) continue;
-                try {
-                    if (npc.settings.job == NpcJob.PLAYER) de.nacedev.npcmod.social.SocialChat.overhear(npc, player, text);
-                    npc.npcBrain().onChat(player, text);
-                } catch (RuntimeException e) {
-                    NpcMod.LOGGER.warn("NPC-Chat-Fehler", e);
-                }
+        scheduleChat(player, text);
+    }
+
+    /** Erst NACH der Nachricht des Spielers reagieren (die wird erst nach diesem Ereignis im Chat gezeigt). */
+    public static void scheduleChat(ServerPlayer player, String text) {
+        de.nacedev.npcmod.util.Later.run(2, () -> handleChat(player, text));
+    }
+
+    /** Auch fuer Tests: ein Spieler hat etwas in den Chat geschrieben. */
+    public static void handleChat(ServerPlayer player, String text) {
+        List<NpcEntity> npcs = player.level().getEntitiesOfClass(NpcEntity.class, player.getBoundingBox().inflate(48.0D));
+        for (NpcEntity npc : npcs) {
+            if (!npc.isAlive()) continue;
+            try {
+                if (npc.settings.job == NpcJob.PLAYER) de.nacedev.npcmod.social.SocialChat.overhear(npc, player, text);
+                npc.npcBrain().onChat(player, text);
+            } catch (RuntimeException e) {
+                NpcMod.LOGGER.warn("NPC-Chat-Fehler", e);
             }
-        });
+        }
     }
 
     @SubscribeEvent
     public static void onJoin(EntityJoinLevelEvent event) {
         if (event.getLevel().isClientSide()) return;
-        if (event.getEntity() instanceof Monster m
-                && (m instanceof Zombie || m instanceof AbstractSkeleton || m instanceof Spider || m instanceof AbstractIllager)) {
-            m.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(m, NpcEntity.class, 10, true, false,
-                    e -> e instanceof NpcEntity n && (n.settings.job == NpcJob.PLAYER || n.settings.job == NpcJob.GUARD) && !n.settings.invulnerable));
-        }
+        if (event.getEntity() instanceof net.minecraft.world.entity.Mob m) de.nacedev.npcmod.event.MobsSeePlayers.teach(m);
     }
 }

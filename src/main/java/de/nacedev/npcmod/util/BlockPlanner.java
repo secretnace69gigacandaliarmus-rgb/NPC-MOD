@@ -165,7 +165,7 @@ public final class BlockPlanner {
         if (!bodyFree(s) && bodyFree(s.above())) s = s.above();
         this.start = s;
         this.fillers = Inv.count(npc.getInventory(), Tunneler::isFiller);
-        this.maxDrop = npc.isPlayerMode() ? Math.max(2, (int) Math.floor(npc.mind().xp.allowedDrop())) : 3;
+        this.maxDrop = 3;
         boolean p = false, sh = false, ax = false;
         for (int i = -1; i < npc.getInventory().getContainerSize(); i++) {
             ItemStack st = i < 0 ? npc.getMainHandItem() : npc.getInventory().getItem(i);

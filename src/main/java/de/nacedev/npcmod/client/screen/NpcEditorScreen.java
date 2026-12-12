@@ -39,6 +39,7 @@ public class NpcEditorScreen extends Screen {
     private static final int H = 250;
     private static final String[] TABS = {"Allgemein", "Skin", "Aufgabe", "Dialog", "Charakter", "Gehirn"};
     private static int lastTab = 0;
+    private static int brainPage = 0;
 
     private final NpcEntity npc;
     private final NpcSettings edit = new NpcSettings();
@@ -83,6 +84,14 @@ public class NpcEditorScreen extends Screen {
             case 1 -> initSkin();
             case 2 -> initJob();
             case 3 -> initDialog();
+            case 5 -> {
+                if (!info.getCompound("Ai").isEmpty()) {
+                    this.addRenderableWidget(Button.builder(Component.literal(brainPage == 0 ? "Denken ▸" : "◂ Gehirn"), b -> {
+                        brainPage = 1 - brainPage;
+                        rebuildWidgets();
+                    }).bounds(left + W - 70, top + 40, 62, 14).build());
+                }
+            }
             default -> {
             }
         }
@@ -116,6 +125,18 @@ public class NpcEditorScreen extends Screen {
     /** Fuer den automatischen Client-Test. */
     public void debugSelectTab(int t) {
         switchTab(t);
+    }
+
+    /** Fuer den automatischen Client-Test: Taetigkeiten-Auswahl oeffnen. */
+    public void debugOpenSkills() {
+        edit.setSkillDisabled("DRAGON", true);
+        if (this.minecraft != null) this.minecraft.setScreen(new NpcSkillsScreen(this, edit));
+    }
+
+    /** Fuer den automatischen Client-Test: zweite Gehirn-Seite (Denken). */
+    public void debugBrainPage(int p) {
+        brainPage = p;
+        rebuildWidgets();
     }
 
     private void switchTab(int t) {
@@ -272,6 +293,12 @@ public class NpcEditorScreen extends Screen {
             if (edit.job.isWorker() || edit.job == NpcJob.GUARD) {
                 this.addRenderableWidget(Button.builder(Component.literal("Fortschritt zurücksetzen"), b -> action(NpcActionPacket.RESET_JOB))
                         .bounds(x, row, 150, 20).build());
+            }
+            if (edit.job == NpcJob.PLAYER) {
+                int off = edit.disabledSkills.size();
+                this.addRenderableWidget(Button.builder(Component.literal("Tätigkeiten..." + (off > 0 ? " (" + off + " aus)" : "")),
+                                b -> this.minecraft.setScreen(new NpcSkillsScreen(this, edit)))
+                        .bounds(x, row, 150, 20).tooltip(Tooltip.create(Component.literal("Einstellen, welche Tätigkeiten er überspringen soll"))).build());
             }
             row += 24;
         }
@@ -557,16 +584,7 @@ public class NpcEditorScreen extends Screen {
         }
         if (fr.isEmpty()) g.drawString(this.font, "-", x, top + 154, 0x707070);
         if (en.isEmpty()) g.drawString(this.font, "-", x2, top + 154, 0x707070);
-        net.minecraft.nbt.ListTag le = m.getList("Lessons", net.minecraft.nbt.Tag.TAG_STRING);
         int y = top + 186;
-        if (!le.isEmpty()) {
-            g.drawString(this.font, this.font.plainSubstrByWidth("Gelernt: " + le.getString(0), 312), x, y, 0xFFDD77);
-            y += 10;
-            if (le.size() > 1) {
-                g.drawString(this.font, this.font.plainSubstrByWidth("Gelernt: " + le.getString(1), 312), x, y, 0xFFDD77);
-                y += 10;
-            }
-        }
         String worth = m.getString("Worth");
         if (!worth.isBlank()) {
             g.drawString(this.font, this.font.plainSubstrByWidth(worth, 312), x, y, 0xC0C0FF);
@@ -584,9 +602,13 @@ public class NpcEditorScreen extends Screen {
             g.drawString(this.font, "Das lernende Gehirn gibt es im Spieler-Modus.", x, top + 46, 0xA0A0A0);
             return;
         }
+        if (brainPage == 1) {
+            renderThinking(g, x, a);
+            return;
+        }
         int w = 312;
         int y = top + 43;
-        y = line(g, "Ziel Ender-Drache: " + a.getString("Goal"), x, y, w, 0xFFD27F);
+        y = line(g, "Ziel Ender-Drache: " + a.getString("Goal"), x, y, w - 72, 0xFFD27F);
         y = line(g, "Macht gerade: " + a.getString("Doing"), x, y, w, 0xFFFFFF);
         y = line(g, "Entschieden: " + a.getString("Choice"), x, y, w, 0xC0C0C0);
         int learned = a.getInt("Learned");
@@ -641,6 +663,60 @@ public class NpcEditorScreen extends Screen {
                 + (a.getBoolean("Child") ? " · (noch ein Kind)" : "")
                 + " · " + m.getInt("Taler") + " Taler · Stadt Stufe " + a.getInt("Town");
         line(g, fam, x, y, w, 0xFF99CC);
+    }
+
+    private static final String[] NEED_NAMES = {"Hunger", "Müde", "Angst", "Einsam", "Langeweile", "Neugier", "Ehrgeiz", "Baulust", "Heimweh", "Gier"};
+
+    /** Zweite Seite: eigene Gedanken, Beduerfnisse, Grosshirn und Kampf-Gehirn. */
+    private void renderThinking(GuiGraphics g, int x, CompoundTag a) {
+        int w = 312;
+        int y = top + 43;
+        String th = a.getString("Thought");
+        long age = a.getLong("ThoughtAge");
+        if (th.isBlank()) {
+            y = line(g, "Gedanke: (noch keiner – braucht ein Sprachmodell)", x, y, w - 70, 0x9090B0);
+        } else {
+            g.drawString(this.font, "Gedanke" + (age >= 0 ? " (vor " + (age < 60 ? age + " s" : age / 60 + " min") + ")" : "") + ":", x, y, 0x99CCFF);
+            y += 10;
+            java.util.List<net.minecraft.util.FormattedCharSequence> wrapped = this.font.split(Component.literal(th), w);
+            for (int i = 0; i < Math.min(3, wrapped.size()); i++) {
+                g.drawString(this.font, wrapped.get(i), x, y, 0xFFFFFF);
+                y += 10;
+            }
+        }
+        String sug = a.getString("Suggest");
+        y = line(g, String.format(java.util.Locale.GERMANY, "Eigene Idee: %s · Vertrauen in eigene Ideen %.0f%% (%d/%d gut)",
+                sug.isBlank() ? "-" : sug, a.getFloat("Trust") * 50.0F, a.getInt("FollowedGood"), a.getInt("Followed")), x, y, w, 0xC0C0FF);
+        y = line(g, "Sprachmodell: " + a.getString("Llm"), x, y, w, 0x909090);
+        y += 2;
+        // Beduerfnisse als Balken
+        int[] nd = a.getIntArray("Needs");
+        g.drawString(this.font, "Gefühle (worauf er Lust hat):", x, y, 0xFFD27F);
+        y += 10;
+        for (int i = 0; i < nd.length && i < NEED_NAMES.length; i++) {
+            int col = i % 2, row = i / 2;
+            int bx = x + col * 156, by = y + row * 10;
+            g.drawString(this.font, NEED_NAMES[i], bx, by, 0xA0A0A0);
+            g.fill(bx + 62, by + 1, bx + 150, by + 8, 0xFF303040);
+            int v = Math.max(0, Math.min(100, nd[i]));
+            g.fill(bx + 62, by + 1, bx + 62 + Math.round(88 * v / 100.0F), by + 8, v > 70 ? 0xFFDD5555 : v > 40 ? 0xFFDDAA44 : 0xFF55AA55);
+        }
+        y += ((nd.length + 1) / 2) * 10 + 2;
+        y = line(g, String.format(java.util.Locale.GERMANY, "Hunger %d/20 · Sättigung %.1f · Baustil: %s", a.getInt("Food"), a.getFloat("Saturation"),
+                a.getString("Style").isBlank() ? "noch offen" : a.getString("Style")), x, y, w, 0xC0C0C0);
+        y += 2;
+        y = line(g, String.format(java.util.Locale.GERMANY, "Großhirn (gemeinsam): %,d Werte · %s", a.getLong("BigParams"), a.getString("BigStatus")), x, y, w, 0xFFD27F);
+        if (a.contains("BigSteps")) {
+            y = line(g, String.format(java.util.Locale.GERMANY, "  %,d Lernschritte aus %,d Erlebnissen · redet zu %.0f%% mit", a.getLong("BigSteps"), a.getLong("BigExp"),
+                    a.getFloat("BigWeight") * 100.0F), x, y, w, 0xC0C0C0);
+            y = line(g, String.format(java.util.Locale.GERMANY, "  Vorhersagefehler %.3f · letzte Überraschung %.3f · Q-Fehler %.2f", a.getFloat("BigPredErr"),
+                    a.getFloat("Surprise"), a.getFloat("BigQErr")), x, y, w, 0xA0A0A0);
+        }
+        if (a.contains("CombatParams")) {
+            y = line(g, String.format(java.util.Locale.GERMANY, "Kampf-Gehirn: %,d Werte · %,d Züge · zuletzt: %s · %d Sprungangriffe", a.getInt("CombatParams"),
+                    a.getLong("CombatDecisions"), a.getString("LastMove").isBlank() ? "-" : a.getString("LastMove"), a.getInt("Crits")), x, y, w, 0xFF99CC);
+            line(g, "  Siege/Kämpfe: " + a.getString("Combat"), x, y, w, 0xC0C0C0);
+        }
     }
 
     private int line(GuiGraphics g, String text, int x, int y, int w, int color) {

@@ -309,6 +309,243 @@ final class CivSteps {
         }
     }
 
+    // ------------------------------------------------------------------ Freies Bauen
+
+    /**
+     * Bauen, worauf er gerade Lust hat: einen Turm, einen Garten, einen Weg oder eine Skulptur - mit eigenen,
+     * zufaellig entworfenen Massen. Welche Art ihm Spass macht, lernt er selbst (eigener Geschmack je nach Charakter
+     * plus Neuheit); die Vorlieben stehen in job.style.
+     */
+    static final class FreeBuild extends Builder {
+        static final String[] KINDS = {"Turm", "Garten", "Weg", "Skulptur"};
+        private final int kind;
+        private final BlockPos site;
+
+        FreeBuild(PlayerJob job, List<Put> puts, int kind, BlockPos site) {
+            super(job, puts);
+            this.kind = kind;
+            this.site = site;
+        }
+
+        @Override
+        public String name() {
+            return "Baut sich einen " + KINDS[kind] + " (eigene Idee)";
+        }
+
+        /** Eingebauter Geschmack (Charakter): wer was schoen findet. */
+        static float taste(NpcEntity npc, int kind) {
+            de.nacedev.npcmod.social.Personality t = npc.mind().traits;
+            return switch (kind) {
+                case 0 -> 0.4F + t.aggression * 0.5F + t.courage * 0.3F;
+                case 1 -> 0.4F + t.kindness * 0.6F;
+                case 2 -> 0.4F + t.sociability * 0.6F;
+                default -> 0.4F + (1.0F - t.aggression) * 0.3F + t.honesty * 0.2F;
+            };
+        }
+
+        @Override
+        void finish(ServerLevel level) {
+            int done = placedCount();
+            float completion = puts.isEmpty() ? 0.0F : (float) done / puts.size();
+            float novelty = job.lastFreeBuildKind == kind ? 0.0F : 0.4F;
+            float joy = completion * taste(npc, kind) + novelty * completion;
+            // Geschmack lernen: wie viel Freude hat diese Art gemacht?
+            job.style[kind] += 0.3F * (joy - job.style[kind]);
+            job.lastFreeBuildKind = kind;
+            if (done > 0) {
+                job.freeBuilds.add(site.immutable());
+                if (job.freeBuilds.size() > 24) job.freeBuilds.remove(0);
+                npc.reward(joy * 1.5F, "Etwas Eigenes gebaut");
+                npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.CREATIVITY, -0.6F * completion);
+                if (completion > 0.8F) job.chatMaybe("Fertig - mein " + KINDS[kind] + " gefällt mir!");
+            }
+        }
+
+        @Nullable
+        static Step create(PlayerJob job) {
+            NpcEntity npc = job.npc();
+            ServerLevel level = job.level();
+            BlockPos o = job.houseOrigin();
+            if (o == null) return null;
+            // Material: das, wovon er am meisten hat
+            Predicate<ItemStack>[] mats = materialChoices();
+            Predicate<ItemStack> mat = null;
+            int best = 0;
+            for (Predicate<ItemStack> m : mats) {
+                int c = job.count(m);
+                if (c > best) {
+                    best = c;
+                    mat = m;
+                }
+            }
+            if (mat == null || best < 12) return null;
+            int slot = Inv.findSlot(npc.getInventory(), mat);
+            if (slot < 0) return null;
+            ItemStack sample = npc.getInventory().getItem(slot);
+            if (sample.isEmpty() || !(sample.getItem() instanceof BlockItem bi)) return null;
+            net.minecraft.world.level.block.Block block = bi.getBlock();
+            Predicate<ItemStack> item = st -> st.is(sample.getItem());
+            Predicate<BlockState> isMat = st -> st.is(block);
+            int have = job.count(item);
+            // Art waehlen: gelernte Vorliebe + etwas Laune (Softmax)
+            net.minecraft.util.RandomSource rnd = npc.getRandom();
+            float[] w = new float[KINDS.length];
+            float sum = 0.0F;
+            for (int k = 0; k < w.length; k++) {
+                float pref = job.style[k] == 0.0F ? taste(npc, k) : job.style[k];
+                if (k == job.lastFreeBuildKind) pref -= 0.2F;
+                w[k] = (float) Math.exp(pref * 3.0F);
+                sum += w[k];
+            }
+            float pick = rnd.nextFloat() * sum;
+            int kind = 0;
+            for (int k = 0; k < w.length; k++) {
+                pick -= w[k];
+                if (pick <= 0.0F) {
+                    kind = k;
+                    break;
+                }
+            }
+            for (int tries = 0; tries < 2; tries++) {
+                Step s = design(job, level, o, kind, item, isMat, have, rnd);
+                if (s != null) return s;
+                kind = (kind + 1 + rnd.nextInt(KINDS.length - 1)) % KINDS.length;
+            }
+            return null;
+        }
+
+        @SuppressWarnings("unchecked")
+        private static Predicate<ItemStack>[] materialChoices() {
+            return new Predicate[]{s -> ((ItemStack) s).is(ItemTags.PLANKS), s -> ((ItemStack) s).is(Tags.Items.COBBLESTONE),
+                    s -> ((ItemStack) s).is(Items.STONE_BRICKS), s -> ((ItemStack) s).is(ItemTags.LOGS)};
+        }
+
+        @Nullable
+        private static Step design(PlayerJob job, ServerLevel level, BlockPos o, int kind, Predicate<ItemStack> item, Predicate<BlockState> isMat,
+                                   int have, net.minecraft.util.RandomSource rnd) {
+            List<Put> puts = new ArrayList<>();
+            boolean torches = job.count(s -> s.is(Items.TORCH)) >= 2;
+            Predicate<ItemStack> torch = s -> s.is(Items.TORCH);
+            if (kind == 2) {
+                // Weg vor der Haustuer hinaus (zum Markt, zur Stadt oder einfach in die Landschaft)
+                Direction dir = Direction.NORTH;
+                BlockPos start = o.offset(HouseBeauty.S / 2, 0, -2);
+                BlockPos target = job.marketPos();
+                if (target != null && target.distSqr(start) > 16) {
+                    int dx = target.getX() - start.getX(), dz = target.getZ() - start.getZ();
+                    dir = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? Direction.EAST : Direction.WEST) : (dz > 0 ? Direction.SOUTH : Direction.NORTH);
+                }
+                int len = Math.min(have, 8 + rnd.nextInt(10));
+                BlockPos cur = start;
+                for (int i = 0; i < len; i++) {
+                    BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cur).below();
+                    if (Math.abs(top.getY() - o.getY() + 1) > 3 || !level.getFluidState(top).isEmpty() ) break;
+                    if (inHouse(o, top)) {
+                        cur = cur.relative(dir);
+                        continue;
+                    }
+                    puts.add(new Put(top, item, null, isMat));
+                    cur = cur.relative(dir);
+                }
+                if (puts.size() < 4) return null;
+                return new FreeBuild(job, puts, kind, start.relative(dir, len / 2));
+            }
+            int size = kind == 1 ? 5 + rnd.nextInt(3) : 3;
+            BlockPos site = findSite(job, level, o, size + 2, rnd);
+            if (site == null) return null;
+            switch (kind) {
+                case 0 -> {
+                    // Turm: hohler 3x3-Ring, oben Zinnen und Fackeln
+                    int h = Math.max(3, Math.min(4 + rnd.nextInt(4), (have - 4) / 8));
+                    for (int y = 0; y < h; y++) {
+                        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                            if (dx == 0 && dz == 0) continue;
+                            puts.add(new Put(site.offset(dx, y, dz), item, null, isMat));
+                        }
+                    }
+                    for (int dx = -1; dx <= 1; dx += 2) for (int dz = -1; dz <= 1; dz += 2) puts.add(new Put(site.offset(dx, h, dz), item, null, isMat));
+                    if (torches) {
+                        puts.add(new Put(site.offset(-1, h + 1, -1), torch, null, HouseBeauty::isLight));
+                        puts.add(new Put(site.offset(1, h + 1, 1), torch, null, HouseBeauty::isLight));
+                    }
+                }
+                case 1 -> {
+                    // Garten: niedrige Einfassung, Fackeln an den Ecken, Blumen innen (wenn vorhanden)
+                    int r = size / 2;
+                    for (int dx = -r; dx <= r; dx++) for (int dz = -r; dz <= r; dz++) {
+                        boolean edge = Math.abs(dx) == r || Math.abs(dz) == r;
+                        if (!edge) continue;
+                        if (dz == -r && dx == 0) continue; // Eingang
+                        puts.add(new Put(site.offset(dx, 0, dz), item, null, isMat));
+                    }
+                    if (torches) {
+                        puts.add(new Put(site.offset(-r, 1, -r), torch, null, HouseBeauty::isLight));
+                        puts.add(new Put(site.offset(r, 1, r), torch, null, HouseBeauty::isLight));
+                    }
+                    int flowers = job.count(s -> s.is(ItemTags.SMALL_FLOWERS));
+                    for (int i = 0; i < flowers && i < 6; i++) {
+                        BlockPos f = site.offset(rnd.nextInt(2 * r - 1) - r + 1, 0, rnd.nextInt(2 * r - 1) - r + 1);
+                        if (level.getBlockState(f.below()).is(BlockTags.DIRT)) puts.add(new Put(f, s -> s.is(ItemTags.SMALL_FLOWERS), null, HouseBeauty::isDeco));
+                    }
+                }
+                default -> {
+                    // Skulptur: eigener, spiegelsymmetrischer Entwurf (3 breit, 3-6 hoch)
+                    int h = 3 + rnd.nextInt(4);
+                    boolean[][][] v = new boolean[3][h][3];
+                    for (int y = 0; y < h; y++) {
+                        v[1][y][1] = y < h - 1 || rnd.nextBoolean();
+                        for (int dz = 0; dz < 3; dz++) {
+                            boolean side = rnd.nextFloat() < (y == 0 ? 0.7F : 0.35F);
+                            v[0][y][dz] = side;
+                            v[2][y][dz] = side; // Spiegelachse
+                        }
+                        if (rnd.nextFloat() < 0.4F) v[1][y][0] = v[1][y][2] = true;
+                    }
+                    for (int y = 0; y < h; y++) for (int x = 0; x < 3; x++) for (int z = 0; z < 3; z++) {
+                        // nur Bloecke, die auf etwas stehen (keine schwebenden Teile)
+                        if (v[x][y][z] && (y == 0 || v[x][y - 1][z] || v[1][y - 1][1] && (x == 1 || z == 1))) puts.add(new Put(site.offset(x - 1, y, z - 1), item, null, isMat));
+                    }
+                    if (torches) puts.add(new Put(site.offset(0, h, 0), torch, null, HouseBeauty::isLight));
+                }
+            }
+            int need = (int) puts.stream().filter(p -> p.item() == item).count();
+            if (need > have + 2 || puts.size() < 4) return null;
+            return new FreeBuild(job, puts, kind, site);
+        }
+
+        private static boolean inHouse(BlockPos o, BlockPos p) {
+            return p.getX() >= o.getX() - 2 && p.getX() < o.getX() + HouseBeauty.S + 2 && p.getZ() >= o.getZ() - 2 && p.getZ() < o.getZ() + HouseBeauty.S + 2;
+        }
+
+        /** Ein ebener, freier Platz in der Naehe des Hauses (nicht im Haus, nicht auf frueheren Bauten, nicht im Wasser). */
+        @Nullable
+        private static BlockPos findSite(PlayerJob job, ServerLevel level, BlockPos o, int size, net.minecraft.util.RandomSource rnd) {
+            int r = size / 2;
+            for (int tries = 0; tries < 24; tries++) {
+                int dist = 7 + rnd.nextInt(14);
+                double ang = rnd.nextDouble() * Math.PI * 2.0D;
+                BlockPos c = o.offset(HouseBeauty.S / 2 + (int) (Math.cos(ang) * dist), 0, HouseBeauty.S / 2 + (int) (Math.sin(ang) * dist));
+                BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c);
+                if (Math.abs(ground.getY() - o.getY()) > 4) continue;
+                boolean ok = true;
+                for (BlockPos f : job.freeBuilds) {
+                    if (f.distSqr(ground) < (size + 3) * (size + 3)) {
+                        ok = false;
+                        break;
+                    }
+                }
+                for (int dx = -r; ok && dx <= r; dx++) for (int dz = -r; ok && dz <= r; dz++) {
+                    BlockPos p = ground.offset(dx, 0, dz);
+                    BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p);
+                    if (inHouse(o, p) || Math.abs(top.getY() - ground.getY()) > 1 || !level.getFluidState(top.below()).isEmpty()
+                            || !level.getBlockState(top.below()).isSolid() || level.getBlockState(top.below()).is(BlockTags.LEAVES)) ok = false;
+                }
+                if (ok) return ground;
+            }
+            return null;
+        }
+    }
+
     /** Bestimmte Bloecke in der Umgebung suchen und abbauen (Sand, Blumen ...). */
     static final class GatherBlocks implements Step {
         private final PlayerJob job;

@@ -226,7 +226,10 @@ public final class SocialMind {
         traits.set(v);
     }
 
-    /** Nach dem Tod: Was ist passiert, und was mache ich naechstes Mal anders? */
+    @javax.annotation.Nullable
+    public Experience.Cause lastDeathCause;
+
+    /** Nach dem Tod: Was ist passiert? (Daraus lernen die Gehirne selbst.) */
     public void analyzeDeath(net.minecraft.world.damagesource.DamageSource src) {
         net.minecraft.world.entity.Entity attacker = src.getEntity();
         Experience.Cause cause;
@@ -243,72 +246,26 @@ public final class SocialMind {
         else cause = Experience.Cause.OTHER;
         xp.deaths[cause.ordinal()]++;
         int n = xp.deaths(cause);
-        boolean night = npc.level().isNight();
-        String what;
-        String lesson;
-        switch (cause) {
-            case FALL, VOID -> {
-                xp.cautionFall = Math.min(1.0F, xp.cautionFall + 0.35F);
-                what = cause == Experience.Cause.VOID ? "in die Leere gefallen" : "zu tief gefallen";
-                lesson = "Nicht tiefer als " + (int) Math.floor(xp.allowedDrop()) + " Blöcke springen" + (xp.cautionFall >= 0.5F ? " und keine Brücken über Abgründe bauen." : ".");
-            }
-            case LAVA, FIRE -> {
-                xp.cautionLava = Math.min(1.0F, xp.cautionLava + 0.4F);
-                what = cause == Experience.Cause.LAVA ? "in Lava gestorben" : "verbrannt";
-                lesson = "Abstand zu Lava halten und einen Wassereimer dabeihaben.";
-            }
-            case DROWN -> {
-                xp.cautionWater = Math.min(1.0F, xp.cautionWater + 0.4F);
-                what = "ertrunken";
-                lesson = "Tiefes Wasser meiden.";
-            }
-            case EXPLOSION -> {
-                xp.cautionCreeper = Math.min(1.0F, xp.cautionCreeper + 0.4F);
-                what = attacker instanceof net.minecraft.world.entity.monster.Creeper ? "von einem Creeper in die Luft gesprengt worden" : "bei einer Explosion gestorben";
-                lesson = "Vor Creepern viel früher weglaufen.";
-            }
-            case MONSTER -> {
-                String mob = attacker != null ? attacker.getName().getString() : "einem Monster";
-                what = "von " + mob + " getötet worden" + (night ? " (nachts)" : "");
-                if (night) {
-                    xp.cautionNight = Math.min(1.0F, xp.cautionNight + 0.35F);
-                    lesson = "Nachts im Haus bleiben statt draußen herumzulaufen.";
-                } else {
-                    xp.fleeHealth = Math.min(0.6F, xp.fleeHealth + 0.1F);
-                    lesson = "Mich früher zurückziehen, wenn ich schwer verletzt bin.";
-                }
-            }
-            case PERSON -> {
-                String who = SocialWorld.nameOf(attacker);
-                xp.fightsLost++;
-                xp.fleeHealth = Math.min(0.6F, xp.fleeHealth + 0.08F);
-                drift(6, -0.02F);
-                what = "von " + who + " besiegt worden";
-                lesson = "Gegen " + who + " nur kämpfen, wenn ich mindestens so gut ausgerüstet bin.";
-            }
-            case SUFFOCATE -> {
-                what = "erstickt";
-                lesson = "Beim Graben auf herabfallenden Kies und Sand achten.";
-            }
-            case STARVE -> {
-                xp.eatAt = Math.min(0.9F, xp.eatAt + 0.15F);
-                what = "verhungert";
-                lesson = "Immer genug Essen dabeihaben und früher essen.";
-            }
-            default -> {
-                what = "gestorben";
-                lesson = "Besser aufpassen - ich weiß nicht genau, was passiert ist.";
-            }
-        }
-        // Hatte ich Essen dabei und war trotzdem zu lange verletzt? Dann frueher essen.
-        if (cause != Experience.Cause.STARVE && npc.getInventory().hasAnyMatching(st -> st.getItem().isEdible())) {
-            xp.eatAt = Math.min(0.85F, xp.eatAt + 0.05F);
-        }
+        String what = switch (cause) {
+            case VOID -> "in die Leere gefallen";
+            case FALL -> "zu tief gefallen";
+            case LAVA -> "in Lava gestorben";
+            case FIRE -> "verbrannt";
+            case DROWN -> "ertrunken";
+            case EXPLOSION -> attacker instanceof net.minecraft.world.entity.monster.Creeper ? "von einem Creeper in die Luft gesprengt worden" : "bei einer Explosion gestorben";
+            case MONSTER -> "von " + (attacker != null ? attacker.getName().getString() : "einem Monster") + " getötet worden";
+            case PERSON -> "von " + SocialWorld.nameOf(attacker) + " besiegt worden";
+            case SUFFOCATE -> "erstickt";
+            case STARVE -> "verhungert";
+            default -> "gestorben";
+        };
+        if (cause == Experience.Cause.PERSON) xp.fightsLost++;
+        // Keine festen Lektionen mehr: verstanden wird nur, WAS passiert ist. Was er daraus macht,
+        // lernen seine Gehirne selbst ueber die Strafe fuer den Tod.
         xp.lastDeath = cause.title + ": " + what;
-        xp.learn(lesson);
-        drift(6, -0.01F);
+        lastDeathCause = cause;
         reward(-1.0F, null);
-        npc.chat("Ich bin " + what + (n > 1 ? " (schon " + n + " Mal)" : "") + ". Gelernt: " + lesson);
+        npc.chat("Ich bin " + what + (n > 1 ? " (schon " + n + " Mal)" : "") + ".");
     }
 
     // ------------------------------------------------------------------ Buendnis
@@ -648,7 +605,7 @@ public final class SocialMind {
             if (npc.canAttack(a)) return a;
         }
         // Krieg: Feinde in der Naehe angreifen (wer mutig genug ist)
-        if (traits.courage >= 0.35F - 0.1F * xp.value(Experience.Action.FIGHT) && npc.getHealth() > npc.getMaxHealth() * Math.max(0.4F, xp.fleeHealth + 0.1F)) {
+        if (traits.courage >= 0.35F - 0.1F * xp.value(Experience.Action.FIGHT) && npc.getHealth() > npc.getMaxHealth() * 0.4F) {
             for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, npc.getBoundingBox().inflate(12.0D), SocialWorld::isPerson)) {
                 if (e != npc && atWarWith(e) && npc.hasLineOfSight(e) && npc.canAttack(e)) {
                     did(Experience.Action.FIGHT);

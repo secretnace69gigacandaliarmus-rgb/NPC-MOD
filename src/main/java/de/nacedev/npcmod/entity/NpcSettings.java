@@ -37,6 +37,17 @@ public final class NpcSettings {
     public String greeting = "";
     public final NpcPath path = new NpcPath();
     public final Dialog dialog = new Dialog();
+    /** Taetigkeiten, die ein Spieler-NPC ueberspringen soll (mit dem Zauberstab einstellbar). */
+    public final java.util.Set<String> disabledSkills = new java.util.TreeSet<>();
+
+    public boolean skillDisabled(String skill) {
+        return disabledSkills.contains(skill);
+    }
+
+    public void setSkillDisabled(String skill, boolean off) {
+        if (off) disabledSkills.add(skill);
+        else disabledSkills.remove(skill);
+    }
 
     public CompoundTag save() {
         CompoundTag t = new CompoundTag();
@@ -60,6 +71,7 @@ public final class NpcSettings {
         t.putString("Greeting", greeting);
         t.put("Path", path.save());
         t.put("Dialog", dialog.save());
+        t.putString("DisabledSkills", String.join(",", disabledSkills));
         return t;
     }
 
@@ -84,6 +96,10 @@ public final class NpcSettings {
         if (t.contains("Greeting")) greeting = Dialog.cut(t.getString("Greeting"), MAX_GREETING);
         if (t.contains("Path")) path.load(t.getCompound("Path"));
         if (t.contains("Dialog")) dialog.load(t.getCompound("Dialog"));
+        if (t.contains("DisabledSkills")) {
+            disabledSkills.clear();
+            for (String x : Dialog.cut(t.getString("DisabledSkills"), 2000).split(",")) if (!x.isBlank()) disabledSkills.add(x.trim());
+        }
         clamp();
     }
 
@@ -97,6 +113,10 @@ public final class NpcSettings {
         if (maxHealth > 1024.0F) maxHealth = 1024.0F;
         radius = Math.max(2, Math.min(64, radius));
         mineY = Math.max(-60, Math.min(250, mineY));
+        disabledSkills.removeIf(x -> {
+            for (de.nacedev.npcmod.ai.Skill sk : de.nacedev.npcmod.ai.Skill.values()) if (sk.name().equals(x)) return false;
+            return true;
+        });
     }
 
     /** Befehle in Dialog-Antworten entfernen (wenn der Bearbeiter keine Rechte dafuer hat). */

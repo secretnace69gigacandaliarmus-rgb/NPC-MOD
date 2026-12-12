@@ -184,9 +184,13 @@ public final class NeuralNet {
         return t;
     }
 
-    /** Laedt nur, wenn die Form passt (sonst bleibt das Netz, wie es ist). */
+    /**
+     * Laedt das Netz. Ist das gespeicherte Netz kleiner (neue Sinne, neue Taetigkeiten, mehr Neuronen), waechst es
+     * mit: alles Gelernte bleibt erhalten, neue Eingaenge starten mit Gewicht 0, neue Neuronen zufaellig.
+     */
     public boolean load(CompoundTag t) {
-        if (!java.util.Arrays.equals(t.getIntArray("Sizes"), sizes)) return false;
+        int[] old = t.getIntArray("Sizes");
+        if (!java.util.Arrays.equals(old, sizes)) return grow(t, old);
         for (int l = 0; l < w.length; l++) {
             int[] a = t.getIntArray("W" + l), c = t.getIntArray("B" + l);
             if (a.length != w[l].length || c.length != b[l].length) return false;
@@ -194,6 +198,34 @@ public final class NeuralNet {
         for (int l = 0; l < w.length; l++) {
             unbits(t.getIntArray("W" + l), w[l]);
             unbits(t.getIntArray("B" + l), b[l]);
+        }
+        return true;
+    }
+
+    private boolean grow(CompoundTag t, int[] old) {
+        if (old.length != sizes.length) return false;
+        for (int k = 0; k < old.length; k++) if (old[k] <= 0 || old[k] > sizes[k]) return false;
+        for (int l = 0; l < w.length; l++) {
+            int[] a = t.getIntArray("W" + l), c = t.getIntArray("B" + l);
+            if (a.length != old[l] * old[l + 1] || c.length != old[l + 1]) return false;
+        }
+        for (int l = 0; l < w.length; l++) {
+            int inOld = old[l], outOld = old[l + 1], in = sizes[l], out = sizes[l + 1];
+            int[] a = t.getIntArray("W" + l), c = t.getIntArray("B" + l);
+            for (int o = 0; o < out; o++) {
+                for (int i = 0; i < in; i++) {
+                    if (o < outOld && i < inOld) {
+                        float v = Float.intBitsToFloat(a[o * inOld + i]);
+                        w[l][o * in + i] = Float.isFinite(v) ? v : 0.0F;
+                    } else if (i >= inOld) {
+                        w[l][o * in + i] = 0.0F;
+                    }
+                }
+                if (o < outOld) {
+                    float v = Float.intBitsToFloat(c[o]);
+                    b[l][o] = Float.isFinite(v) ? v : 0.0F;
+                }
+            }
         }
         return true;
     }

@@ -120,10 +120,26 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     public static final int CHILD_TIME = 24000;
     private long lastSelfTalk = -100000L;
     private int sprintJumpDelay;
+    private static final java.util.UUID CRIT_ID = java.util.UUID.fromString("6c3f1a52-6f0e-4d0a-9a51-2d6f7d1b9c21");
+    /** Der naechste Schlag soll ein Sprungangriff sein (vom Kampf-Gehirn gesetzt). */
+    public boolean critNext;
+    public int critHits;
+    /** Das Kampfverhalten (fuer das Kampf-Gehirn: Tod = Strafe). */
+    @javax.annotation.Nullable
+    public de.nacedev.npcmod.entity.goal.NpcCombatGoal combatGoal;
+    /** Wie oft er jemandem geantwortet hat (fuer Tests). */
+    public int repliesSent;
+    /** Hunger wie bei einem Spieler (nur Spieler-Modus). */
+    public final de.nacedev.npcmod.ai.Hunger hunger = new de.nacedev.npcmod.ai.Hunger();
+    /** Beduerfnisse: worauf er gerade Lust hat (nur Spieler-Modus). */
+    public final de.nacedev.npcmod.ai.Needs needs = new de.nacedev.npcmod.ai.Needs();
+    private Vec3 lastPosForHunger = Vec3.ZERO;
+    private boolean wasOnGround = true;
     private final de.nacedev.npcmod.util.NpcChunks.Hold chunkHold = new de.nacedev.npcmod.util.NpcChunks.Hold();
 
     public NpcEntity(EntityType<? extends NpcEntity> type, Level level) {
         super(type, level);
+        this.moveControl = new NpcMoveControl(this);
         this.setPersistenceRequired();
         this.setCanPickUpLoot(false);
         if (this.getNavigation() instanceof GroundPathNavigation nav) {
@@ -408,7 +424,8 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     protected void registerGoals() {
         this.goalSelector.addGoal(0, new FloatGoal(this));
         this.goalSelector.addGoal(1, new OpenDoorGoal(this, true));
-        this.goalSelector.addGoal(2, new NpcCombatGoal(this));
+        this.combatGoal = new NpcCombatGoal(this);
+        this.goalSelector.addGoal(2, this.combatGoal);
         this.goalSelector.addGoal(3, new NpcJobGoal(this));
         this.goalSelector.addGoal(8, new NpcLookAtPlayerGoal(this));
         this.goalSelector.addGoal(9, new RandomLookAroundGoal(this) {
@@ -455,13 +472,14 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         if (this.tickCount % 20 == 0) de.nacedev.npcmod.util.NpcChunks.update(this, chunkHold);
         if (settings.job == NpcJob.PLAYER) {
             mind.tick();
-            considerRetreat();
+            if (fleeTicks > 0 && --fleeTicks == 0) this.getNavigation().stop();
+            playerBody();
         } else {
             fleeTicks = 0;
         }
         if (this.tickCount % 4 == 0) pickUpNearbyItems();
         if (this.tickCount % 20 == 0) greetPlayers();
-        if (this.tickCount % 80 == 0 && this.getHealth() < this.getMaxHealth() && this.hurtTime == 0
+        if (settings.job != NpcJob.PLAYER && this.tickCount % 80 == 0 && this.getHealth() < this.getMaxHealth() && this.hurtTime == 0
                 && this.tickCount - this.getLastHurtByMobTimestamp() > 200) {
             this.heal(1.0F);
         }
@@ -607,15 +625,42 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
      * und hoechstens alle paar Sekunden (chatPauseSeconds), damit der Chat nicht vollgespammt wird.
      */
     public void chat(String text) {
+        if (!settings.chat || this.level().isClientSide) {
+            say(text);
+            return;
+        }
+        long now = this.level().getGameTime();
+        if (now - lastSelfTalk < de.nacedev.npcmod.NpcConfig.chatPauseTicks()) {
+            say(text);
+            return;
+        }
+        // Hoert jemand zu? Dann mit eigenen Worten (Sprachmodell), sonst so wie es ist
+        double r = de.nacedev.npcmod.NpcConfig.chatRange();
+        boolean listener = false;
+        for (Player p : this.level().players()) {
+            if (p.distanceToSqr(this) <= r * r) {
+                listener = true;
+                break;
+            }
+        }
+        if (listener && de.nacedev.npcmod.ai.llm.Voice.reword(this, text, this::chatDirect)) {
+            lastSelfTalk = now;
+            return;
+        }
+        chatDirect(text);
+    }
+
+    /** Wie chat(), aber genau dieser Text (schon in eigenen Worten). */
+    public void chatDirect(String text) {
         say(text);
         if (!settings.chat || this.level().isClientSide) return;
         long now = this.level().getGameTime();
-        if (now - lastSelfTalk < de.nacedev.npcmod.NpcConfig.chatPauseTicks()) return;
         if (sendNear(chatLine(text), de.nacedev.npcmod.NpcConfig.chatRange())) lastSelfTalk = now;
     }
 
     /** Antwort an einen bestimmten Spieler (der bekommt sie immer, Umstehende in 8 Bloecken lesen mit). */
     public void chatTo(Player player, String text) {
+        repliesSent++;
         say(text);
         if (this.level().isClientSide) return;
         Component line = chatLine(text);
@@ -778,6 +823,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         Entity attacker = source.getEntity();
         if (attacker instanceof Player p && p.getMainHandItem().getItem() instanceof NpcToolItem) return false;
         boolean hurt = super.hurt(source, amount);
+        if (hurt && settings.job == NpcJob.PLAYER) hunger.addExhaustion(0.1F);
         if (hurt && !this.level().isClientSide && attacker instanceof Player p) npcBrain().onHurtByPlayer(p);
         return hurt;
     }
@@ -791,7 +837,25 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     @Override
     public boolean doHurtTarget(Entity target) {
         this.swing(InteractionHand.MAIN_HAND);
-        boolean ok = super.doHurtTarget(target);
+        if (settings.job == NpcJob.PLAYER) hunger.addExhaustion(0.1F);
+        // Sprungangriff wie beim Spieler: im Fallen zuschlagen = 50 % mehr Schaden
+        boolean crit = critNext && this.fallDistance > 0.0F && !this.onGround() && !this.onClimbable() && !this.isInWater() && !this.isPassenger();
+        critNext = false;
+        net.minecraft.world.entity.ai.attributes.AttributeInstance dmg = this.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE);
+        net.minecraft.world.entity.ai.attributes.AttributeModifier critMod = new net.minecraft.world.entity.ai.attributes.AttributeModifier(CRIT_ID, "npc crit", 0.5D,
+                net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.MULTIPLY_TOTAL);
+        if (crit && dmg != null && dmg.getModifier(CRIT_ID) == null) dmg.addTransientModifier(critMod);
+        boolean ok;
+        try {
+            ok = super.doHurtTarget(target);
+        } finally {
+            if (dmg != null) dmg.removeModifier(CRIT_ID);
+        }
+        if (ok && crit && this.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            sl.getChunkSource().broadcastAndSend(this, new net.minecraft.network.protocol.game.ClientboundAnimatePacket(target, 4));
+            this.level().playSound(null, this.getX(), this.getY(), this.getZ(), net.minecraft.sounds.SoundEvents.PLAYER_ATTACK_CRIT, this.getSoundSource(), 1.0F, 1.0F);
+            critHits++;
+        }
         if (ok) {
             ItemStack weapon = this.getMainHandItem();
             if (!weapon.isEmpty() && weapon.isDamageableItem()) {
@@ -816,6 +880,7 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
             // Wie ein echter Spieler: Todesnachricht, alles fallen lassen, am Bett bzw. an der Heimat wieder auftauchen
             MinecraftServer server = this.level().getServer();
             if (server != null && settings.chat) sendNear(this.getCombatTracker().getDeathMessage(), de.nacedev.npcmod.NpcConfig.chatRange() * 2.0D);
+            if (combatGoal != null) combatGoal.onOwnerDeath();
             if (npcBrain().job() instanceof PlayerJob pj) pj.onDeath(this.blockPosition(), source);
             de.nacedev.npcmod.event.SocialEvents.onDeath(this, source);
             mind.analyzeDeath(source);
@@ -865,26 +930,35 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         return fleeTicks > 0;
     }
 
-    /** Gelernt: bei zu wenig Leben aus dem Kampf fliehen, statt zu sterben. */
-    private void considerRetreat() {
-        if (fleeTicks > 0) {
-            if (--fleeTicks == 0) this.getNavigation().stop();
-            return;
-        }
-        LivingEntity t = this.getTarget();
-        if (t == null || this.getHealth() >= this.getMaxHealth() * mind.xp.fleeHealth) return;
-        Vec3 away = net.minecraft.world.entity.ai.util.DefaultRandomPos.getPosAway(this, 16, 7, t.position());
-        if (away == null) return;
+    /** Flucht aus dem Kampf (vom Kampf-Gehirn selbst entschieden, keine feste Regel). */
+    public boolean flee(LivingEntity from, int ticks) {
+        Vec3 away = net.minecraft.world.entity.ai.util.DefaultRandomPos.getPosAway(this, 16, 7, from.position());
+        if (away == null) return false;
         this.setTarget(null);
         this.getNavigation().moveTo(away.x, away.y, away.z, de.nacedev.npcmod.util.Mover.SPRINT);
         this.setSprinting(true);
-        fleeTicks = 100;
-        chatNear(pickLine(new String[]{"Rückzug! Ich bin zu schwer verletzt.", "Ich muss hier weg!", "Das wird mir zu gefährlich!"}), 32.0D);
+        fleeTicks = ticks;
+        return true;
     }
 
-    private String pickLine(String[] arr) {
-        return arr[this.getRandom().nextInt(arr.length)];
+    /** Koerper wie ein Spieler: Hunger durch Rennen, Springen, Schwimmen; Beduerfnisse wachsen. */
+    private void playerBody() {
+        Vec3 pos = this.position();
+        double moved = Math.sqrt((pos.x - lastPosForHunger.x) * (pos.x - lastPosForHunger.x) + (pos.z - lastPosForHunger.z) * (pos.z - lastPosForHunger.z));
+        if (moved < 2.0D) {
+            if (this.isSprinting()) hunger.addExhaustion(0.1F * (float) moved);
+            else if (this.isInWater()) hunger.addExhaustion(0.01F * (float) moved);
+        }
+        lastPosForHunger = pos;
+        if (wasOnGround && !this.onGround() && this.getDeltaMovement().y > 0.1D) hunger.addExhaustion(this.isSprinting() ? 0.2F : 0.05F);
+        wasOnGround = this.onGround();
+        hunger.tick(this);
+        if (this.tickCount % 100 == 0) {
+            needs.set(de.nacedev.npcmod.ai.Needs.Need.HUNGER, 1.0F - hunger.food / 20.0F);
+            needs.personality(mind.traits.values());
+        }
     }
+
 
     private Vec3 backOffFromDeepDrop(Vec3 d) {
         if (this.fallDistance > 3.0F || this.isInWater() || this.isInLava() || this.isPassenger() || this.isFallFlying()
@@ -901,10 +975,9 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     /** Liegt unter den Fuessen an dieser Stelle hoechstens 3,5 Bloecke tiefer fester Boden (oder Wasser)? */
     private boolean hasGroundBelow(double dx, double dz) {
         AABB b = this.getBoundingBox();
-        double depth = settings.job == NpcJob.PLAYER ? mind.xp.allowedDrop() : 3.5D;
+        double depth = 3.5D;
         AABB probe = new AABB(b.minX + dx, b.minY - depth, b.minZ + dz, b.maxX + dx, b.minY - 1.0E-4D, b.maxZ + dz);
         if (!this.level().noCollision(this, probe)) return true;
-        if (settings.job == NpcJob.PLAYER && mind.xp.cautionWater >= 0.4F) return false;
         return this.level().containsAnyLiquid(probe) && !this.level().getBlockStates(probe).anyMatch(s -> s.getFluidState().is(net.minecraft.tags.FluidTags.LAVA));
     }
 
@@ -975,6 +1048,8 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         if (aiBrain != null) tag.put("NpcAi", aiBrain.save());
         if (childTicks > 0) tag.putInt("NpcChild", childTicks);
         tag.put("NpcChunks", chunkHold.save());
+        tag.put("NpcHunger", hunger.save());
+        tag.put("NpcNeeds", needs.save());
     }
 
     @Override
@@ -994,6 +1069,8 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         }
         childTicks = tag.getInt("NpcChild");
         chunkHold.load(tag.getCompound("NpcChunks"));
+        hunger.load(tag.getCompound("NpcHunger"));
+        needs.load(tag.getCompound("NpcNeeds"));
         // NPCs aus aelteren Versionen waren viel zu schnell: Tempo auf Spielerwert setzen
         AttributeInstance speed = this.getAttribute(Attributes.MOVEMENT_SPEED);
         if (speed != null && speed.getBaseValue() != PLAYER_SPEED) speed.setBaseValue(PLAYER_SPEED);

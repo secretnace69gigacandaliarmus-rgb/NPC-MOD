@@ -1,3 +1,13 @@
+**Neu in 1.4.0: Über 100× größeres Gehirn, eigene Gedanken und Worte – wie ein Spieler**
+- **Großhirn:** gemeinsames Netz aller Spieler-NPCs mit **4,6 Mio. Werten (≈138× so groß)**. Sieht die Umgebung (11×7×11 Blöcke, 6 Merkmale), sagt die Folgen seiner Tätigkeiten vorher (Überraschung = Neugier-Belohnung) und lernt im Hintergrund aus den Erlebnissen aller NPCs.
+- **Bedürfnisse statt Regeln:** Hunger, Müdigkeit, Angst, Einsamkeit, Langeweile, Neugier, Ehrgeiz, Lust zu bauen, Heimweh, Gier. Gegen Langeweile (immer das Gleiche, immer dieselbe Strecke) sucht er sich selbst Abwechslung. Neue Tätigkeiten: **Essen, Schlafen, freies Bauen** (Turm, Garten, Weg, Skulptur mit eigenem Geschmack). Feste Reflexe und vorprogrammierte Lektionen sind entfernt.
+- **Kampf-Gehirn** (78.601 Werte): Angreifen, **Sprungangriffe**, ausweichen, Abstand, Bogen, Schild, Rückzug, Essen – gelernt aus ausgeteiltem/eingestecktem Schaden, Siegen und Toden, getrennt nach Gegner-Arten. Kein fest programmierter Rückzug mehr.
+- **Wie ein Spieler:** Monster (auch Creeper, Endermen beim Anschauen) greifen Spieler-NPCs an; **Hunger, Sättigung, Erschöpfung** wie beim Spieler.
+- **Eigene Worte und Gedanken mit einem Sprachmodell** (z. B. Ollama lokal: `ollama pull llama3.2`): Antworten, Selbstgespräche und NPC-Gespräche in eigenen Worten, regelmäßiges **Nachdenken** mit Gedanke und Vorschlag (dem er nur so viel vertraut, wie es sich bewährt hat), Minecraft-Wissen dazu. Ohne Sprachmodell läuft alles wie bisher.
+- **Chat-Reihenfolge behoben:** Antworten kommen erst nach der Nachricht des Spielers.
+- **Zauberstab → Aufgabe → „Tätigkeiten…“:** jede Tätigkeit einzeln sperren. Neue Editor-Seite **Gehirn → „Denken ▸“** (Gedanke, Gefühle, Großhirn, Kampf-Gehirn).
+- Einstellungen in `config/npcmod-common.toml` unter `[ki]`. Alte Gehirne wachsen mit, Gelerntes bleibt erhalten.
+
 **Neu in 1.3.0: Selbst planen und nachdenken**
 - **Eigene Wegplanung:** Kommt die normale Wegfindung nicht weiter, plant der NPC selbst und rechnet dabei mit **Abbauen, Brücken, Hochbauen und Graben** – und meidet Lava, Abgründe und sein Haus. Eigene Blöcke baut er nicht gleich wieder ab (keine Endlosschleifen mehr). **Unerreichbare Ziele erkennt er sofort**, besetzte Zielblöcke auch.
 - **Nachdenken:** Hängt er 2–3 Minuten an einer Stelle, scheitert eine Aufgabe immer wieder oder ist ein Ziel unerreichbar, analysiert er das Problem (eingeschlossen, tief unter der Erde, Wasser, Lava, unerreichbar, Werkzeug fehlt, Inventar voll, im Kreis gelaufen), probiert eine Lösung und **lernt, was bei welchem Problem hilft**.

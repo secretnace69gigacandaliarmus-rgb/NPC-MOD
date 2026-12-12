@@ -59,7 +59,10 @@ public final class NpcChat {
             String social = de.nacedev.npcmod.social.SocialChat.answer(npc, player, message, isAddressed);
             if (social != null) {
                 npc.getLookControl().setLookAt(player, 30.0F, 30.0F);
-                npc.chatTo(player, npc.fill(social, player));
+                String fallback = npc.fill(social, player);
+                // Entschieden hat sein Kopf (social), die Worte findet er selbst - falls ein Sprachmodell da ist
+                if (de.nacedev.npcmod.ai.llm.Voice.canSpeak(npc)) de.nacedev.npcmod.ai.llm.Voice.reply(npc, player, message, fallback, fallback);
+                else npc.chatTo(player, fallback);
                 return;
             }
             if (isAddressed) npc.mind().noteChat(player);
@@ -103,6 +106,15 @@ public final class NpcChat {
             answer = "Sag \"" + npc.settings.name + " folge mir\", \"" + npc.settings.name + " warte\" oder frag mich, was ich mache.";
         } else {
             answer = pick(r, UNKNOWN);
+            if (npc.settings.job == NpcJob.PLAYER && de.nacedev.npcmod.ai.llm.Voice.canSpeak(npc)) {
+                // Kein Befehl: frei antworten, mit eigenen Gedanken
+                de.nacedev.npcmod.ai.llm.Voice.reply(npc, player, message, null, npc.fill(answer, player));
+                return;
+            }
+        }
+        if (npc.settings.job == NpcJob.PLAYER && de.nacedev.npcmod.ai.llm.Voice.canSpeak(npc)) {
+            de.nacedev.npcmod.ai.llm.Voice.reply(npc, player, message, npc.fill(answer, player), npc.fill(answer, player));
+            return;
         }
         npc.chatTo(player, npc.fill(answer, player));
     }

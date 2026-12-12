@@ -23,7 +23,7 @@ import java.util.List;
  */
 public final class Brain {
     /** 80 Sinne -> 144 -> 128 Neuronen -> eine Bewertung pro Faehigkeit (gut 33.000 lernbare Werte). */
-    public static final int INPUTS = 80;
+    public static final int INPUTS = 96;
     public static final int[] LAYERS = {INPUTS, 144, 128, Skill.COUNT};
     private static final int REPLAY = 2000;
     private static final float GAMMA = 0.9F;
@@ -32,7 +32,7 @@ public final class Brain {
     /** Woher Belohnungen kommen (fuer die Anzeige). */
     public enum Kind {
         PROGRESS("Fortschritt"), WEALTH("Reichtum"), SOCIAL("Freunde & Familie"), TEAM("Team"), CURIOSITY("Neugier"),
-        THINKING("Nachdenken"), SAFETY("Gefahr & Schaden"), FAILURE("Fehlschläge");
+        THINKING("Nachdenken"), SAFETY("Gefahr & Schaden"), FAILURE("Fehlschläge"), NEEDS("Bedürfnisse"), FIGHT("Kämpfen");
 
         public final String title;
 
@@ -72,6 +72,15 @@ public final class Brain {
     public final int[] skillUse = new int[Skill.COUNT];
     public final float[] skillValue = new float[Skill.COUNT];
     public float[] lastQ = new float[Skill.COUNT];
+    public float[] lastOwnQ = new float[Skill.COUNT];
+    /** Q-Werte des Grosshirns fuer diese Entscheidung (oder null). */
+    @javax.annotation.Nullable
+    public float[] external;
+    public float externalWeight;
+    /** Vorschlag aus dem eigenen Nachdenken (Sprachmodell), als Bonus je Taetigkeit (oder null). */
+    @javax.annotation.Nullable
+    public float[] advice;
+    public boolean followedAdvice;
     public String lastWhy = "";
     public float lastError;
 
@@ -111,19 +120,30 @@ public final class Brain {
      * Gibt -1 zurueck, wenn nichts moeglich ist.
      */
     public int choose(float[] s, boolean[] ok, float[] instinct, RandomSource rnd) {
-        float[] q = net.forward(s);
+        float[] own = net.forward(s);
+        lastOwnQ = own;
+        float[] q = own.clone();
+        // Grosshirn (gemeinsame Erfahrung aller NPCs) redet mit - umso mehr, je mehr es schon gelernt hat
+        float[] ext = external;
+        float ew = ext != null && ext.length == q.length ? externalWeight : 0.0F;
+        if (ew > 0.0F) for (int i = 0; i < q.length; i++) q[i] = (1.0F - ew) * own[i] + ew * ext[i];
         lastQ = q;
         float w = instinctWeight();
-        int best = -1, bestQ = -1;
-        float bestV = -Float.MAX_VALUE, bestQv = -Float.MAX_VALUE;
+        int best = -1, bestQ = -1, bestNoAdvice = -1;
+        float bestV = -Float.MAX_VALUE, bestQv = -Float.MAX_VALUE, bestNa = -Float.MAX_VALUE;
         int n = 0;
         for (int i = 0; i < ok.length; i++) {
             if (!ok[i]) continue;
             n++;
-            float v = q[i] + w * instinct[i];
+            float base = q[i] + w * instinct[i];
+            float v = base + (advice != null && i < advice.length ? advice[i] : 0.0F);
             if (v > bestV) {
                 bestV = v;
                 best = i;
+            }
+            if (base > bestNa) {
+                bestNa = base;
+                bestNoAdvice = i;
             }
             if (q[i] > bestQv) {
                 bestQv = q[i];
@@ -131,6 +151,7 @@ public final class Brain {
             }
         }
         if (best < 0) return -1;
+        followedAdvice = best != bestNoAdvice;
         if (n > 1 && curiosity() > 0.0F && rnd.nextFloat() < curiosity()) {
             int k = rnd.nextInt(n);
             for (int i = 0; i < ok.length; i++) {
@@ -141,7 +162,7 @@ public final class Brain {
                 }
             }
         }
-        lastWhy = best == bestQ ? "Erfahrung" : "Instinkt";
+        lastWhy = followedAdvice ? "eigener Gedanke" : best == bestQ ? (ew > 0.2F ? "Erfahrung + Großhirn" : "Erfahrung") : "Instinkt";
         return best;
     }
 
@@ -170,6 +191,8 @@ public final class Brain {
     static Kind kindOf(float r, String why) {
         String w = why == null ? "" : why.toLowerCase(java.util.Locale.ROOT);
         if (w.startsWith("team")) return Kind.TEAM;
+        if (w.contains("kampf")) return Kind.FIGHT;
+        if (w.contains("gestillt") || w.contains("bedürfnis")) return Kind.NEEDS;
         if (w.contains("nachgedacht") || w.contains("problem") || w.contains("befreit")) return Kind.THINKING;
         if (w.contains("gestorben") || w.contains("verletzt") || w.contains("lava") || w.contains("festgesteckt") || w.contains("unerreichbar")
                 || w.contains("kam nicht weiter") || w.contains("stillstand")) return Kind.SAFETY;
@@ -184,9 +207,9 @@ public final class Brain {
         return net.parameters();
     }
 
-    /** Aufgabe zu Ende: Erlebnis speichern und daraus lernen. */
-    public void finish(float[] s2, boolean[] ok2, boolean end, long now, RandomSource rnd) {
-        if (action < 0 || state == null) return;
+    /** Aufgabe zu Ende: Erlebnis speichern und daraus lernen. Gibt die Belohnung dieser Entscheidung zurueck. */
+    public float finish(float[] s2, boolean[] ok2, boolean end, long now, RandomSource rnd) {
+        if (action < 0 || state == null) return 0.0F;
         float minutes = Math.max(0.0F, (now - started) / 1200.0F);
         pending -= 0.05F * Math.min(minutes, 6.0F);
         float r = Math.max(-15.0F, Math.min(15.0F, pending));
@@ -196,11 +219,16 @@ public final class Brain {
         state = null;
         pending = 0.0F;
         learn(rnd, 16);
+        avgReward = avgReward * 0.95F + r * 0.05F;
+        return r;
     }
 
+    /** Durchschnittliche Belohnung pro Entscheidung (gleitend). */
+    public float avgReward;
+
     /** Laufende Aufgabe abbrechen (z.B. nach dem Tod): zaehlt als beendet. */
-    public void cancel(float[] s2, boolean[] ok2, long now, RandomSource rnd) {
-        finish(s2, ok2, true, now, rnd);
+    public float cancel(float[] s2, boolean[] ok2, long now, RandomSource rnd) {
+        return finish(s2, ok2, true, now, rnd);
     }
 
     private void push(Exp e) {
@@ -348,9 +376,9 @@ public final class Brain {
             updates = t.getLong("Updates");
             explored = t.getLong("Explored");
             int[] u = t.getIntArray("Use");
-            if (u.length == skillUse.length) System.arraycopy(u, 0, skillUse, 0, u.length);
+            System.arraycopy(u, 0, skillUse, 0, Math.min(u.length, skillUse.length));
             int[] v = t.getIntArray("Value");
-            if (v.length == skillValue.length) for (int i = 0; i < v.length; i++) skillValue[i] = Float.intBitsToFloat(v[i]);
+            for (int i = 0; i < Math.min(v.length, skillValue.length); i++) skillValue[i] = Float.intBitsToFloat(v[i]);
         }
         lifetimeReward = t.getFloat("Lifetime");
         currentDay = t.contains("Day") ? t.getLong("Day") : -1L;
@@ -361,7 +389,7 @@ public final class Brain {
         recent.clear();
         for (Tag x : t.getList("Recent", Tag.TAG_STRING)) recent.addLast(x.getAsString());
         int[] k = t.getIntArray("Kinds");
-        if (k.length == byKind.length) for (int i = 0; i < k.length; i++) byKind[i] = Float.intBitsToFloat(k[i]);
+        for (int i = 0; i < Math.min(k.length, byKind.length); i++) byKind[i] = Float.intBitsToFloat(k[i]);
         int nd = fixValue.length, nf = fixValue[0].length;
         int[] fv = t.getIntArray("FixValue"), ft = t.getIntArray("FixTries");
         if (fv.length == nd * nf && ft.length == nd * nf) {

@@ -30,7 +30,10 @@ public enum Skill {
     ARCHERY("Pfeil und Bogen besorgen"),
     TOWN("Stadt ausbauen"),
     EXPLORE("Gegend erkunden"),
-    RETURN("Nach Hause zurückkehren");
+    RETURN("Nach Hause zurückkehren"),
+    EAT("Essen"),
+    SLEEP("Schlafen"),
+    BUILD("Bauen, worauf er Lust hat");
 
     public static final Skill[] ALL = values();
     public static final int COUNT = ALL.length;

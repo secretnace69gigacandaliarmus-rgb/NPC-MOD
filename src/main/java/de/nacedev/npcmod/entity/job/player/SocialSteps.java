@@ -36,6 +36,9 @@ final class SocialSteps {
         private int idx;
         @Nullable
         private List<Conversation.Line> lines;
+        @Nullable
+        private java.util.concurrent.CompletableFuture<Void> rewrite;
+        private int rewriteWait;
 
         Talk(PlayerJob job, LivingEntity target) {
             this.job = job;
@@ -60,7 +63,9 @@ final class SocialSteps {
                     phase = 1;
                     job.mover().stop();
                     lines = Conversation.plan(npc.mind(), t);
-                    int ticks = lines.size() * gap() + 60;
+                    // Eigene Worte: das Gespraech vom Sprachmodell neu formulieren lassen (gleicher Ablauf)
+                    rewrite = de.nacedev.npcmod.ai.llm.Voice.rewrite(npc, t, lines);
+                    int ticks = lines.size() * gap() + 60 + (rewrite != null ? 300 : 0);
                     npc.mind().beginTalk(t, ticks);
                     SocialMind om = SocialWorld.mind(t);
                     if (om != null) om.beginTalk(npc, ticks);
@@ -75,6 +80,7 @@ final class SocialSteps {
             npc.getLookControl().setLookAt(t, 30.0F, 30.0F);
             if (d > 10.0D * 10.0D) return end(FAILED);
             if (--wait > 0) return RUNNING;
+            if (rewrite != null && !rewrite.isDone() && ++rewriteWait < 300) return RUNNING;
             if (lines == null || idx >= lines.size()) return end(DONE);
             lines.get(idx++).say();
             wait = gap();

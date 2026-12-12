@@ -127,7 +127,29 @@ public final class ClientAutoTest {
             }
             case 1150 -> shot("9_pfad_und_spieler_modus");
             case 1160 -> report(mc);
-            case 1180 -> {
+            // 1.4: Denken-Seite und Taetigkeiten des Spieler-NPCs
+            case 1170 -> server.execute(() -> {
+                ServerPlayer sp = server.getPlayerList().getPlayer(playerId);
+                NpcEntity d = npc(server, 3);
+                if (sp != null && d != null) NpcNetwork.openEditor(sp, d);
+            });
+            case 1200 -> {
+                tab(mc, 5);
+                if (mc.screen instanceof NpcEditorScreen s) s.debugBrainPage(1);
+            }
+            case 1210 -> shot("10_gehirn_denken");
+            case 1220 -> {
+                if (mc.screen instanceof NpcEditorScreen s) {
+                    s.debugBrainPage(0);
+                    s.debugOpenSkills();
+                }
+            }
+            case 1230 -> shot("11_taetigkeiten");
+            case 1240 -> {
+                mc.setScreen(null);
+                report(mc);
+            }
+            case 1260 -> {
                 NpcMod.LOGGER.info("[NpcClientTest] fertig, beende Minecraft");
                 mc.stop();
             }

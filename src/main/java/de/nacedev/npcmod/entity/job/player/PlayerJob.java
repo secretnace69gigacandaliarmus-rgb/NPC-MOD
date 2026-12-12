@@ -39,6 +39,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.common.Tags;
 
 import javax.annotation.Nullable;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -108,7 +109,7 @@ public class PlayerJob extends Job {
         this.collector = new ItemCollector(npc, mover);
     }
 
-    NpcEntity npc() {
+    public NpcEntity npc() {
         return npc;
     }
 
@@ -236,7 +237,7 @@ public class PlayerJob extends Job {
         de.nacedev.npcmod.ai.Brain brain = npc.aiBrain();
         brain.reward(-6.0F, "gestorben");
         if (skill != null) {
-            brain.finish(senses(), allowedSkills(), true, now, npc.getRandom());
+            finishDecision(true);
             skill = null;
         }
         npc.places().remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.DEATH, pos, npc.level().dimension(), now);
@@ -271,6 +272,7 @@ public class PlayerJob extends Job {
         if (milestones.add(id)) {
             npc.chat(text);
             npc.mind().reward(0.5F, null);
+            npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.AMBITION, -0.4F);
         }
     }
 
@@ -497,10 +499,6 @@ public class PlayerJob extends Job {
 
     @Override
     public void tick() {
-        // Gelernte Vorsicht beim Graben
-        de.nacedev.npcmod.social.Experience xp = npc.mind().xp;
-        mine.noBridges = xp.cautionFall >= 0.5F;
-        mine.lavaRadius = xp.cautionLava >= 0.4F ? 2 : 1;
         long now = level().getGameTime();
         if (now % 100L == 0L) {
             npc.aiBrain().tickDay(level().getDayTime() / 24000L);
@@ -516,6 +514,7 @@ public class PlayerJob extends Job {
             }
         }
         chatter();
+        if (now % 20L == 0L) de.nacedev.npcmod.ai.llm.Thoughts.tick(this, now);
         if (npc.isSleeping()) {
             if (!level().isNight()) {
                 npc.stopSleeping();
@@ -548,6 +547,17 @@ public class PlayerJob extends Job {
             } else {
                 think = 1;
             }
+            return;
+        }
+        if (current != null && skill != null && npc.settings.skillDisabled(skill.name())) {
+            // Mit dem Zauberstab gesperrt: sofort aufhoeren
+            current.abort();
+            finished(current, Step.FAILED);
+            skill = null;
+            npc.aiBrain().cancel(senses(), allowedSkills(), now, npc.getRandom());
+            bigState = null;
+            current = null;
+            think = 1;
             return;
         }
         if (current != null) {
@@ -589,9 +599,107 @@ public class PlayerJob extends Job {
     private final it.unimi.dsi.fastutil.longs.LongOpenHashSet visitedChunks = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
     private int lastFreed;
 
+    boolean canEat() {
+        return hasFood() && (npc.hunger.food < 20 || npc.getHealth() < npc.getMaxHealth());
+    }
+
+    boolean canSleep() {
+        ServerLevel level = level();
+        return (level.isNight() || level.isThundering()) && bedPos != null && level.getBlockState(bedPos).getBlock() instanceof BedBlock
+                && npc.blockPosition().distSqr(bedPos) < 96 * 96;
+    }
+
+    int buildMaterial() {
+        return count(s -> s.is(ItemTags.PLANKS) || s.is(ItemTags.LOGS) || s.is(Tags.Items.COBBLESTONE) || s.is(Items.STONE_BRICKS));
+    }
+
+    /** Stil-Vorlieben beim freien Bauen (gelernt: was hat Spass gemacht und gut ausgesehen?). */
+    final float[] style = new float[4];
+    int lastFreeBuildKind = -1;
+    final List<BlockPos> freeBuilds = new ArrayList<>();
+    @Nullable
+    private Skill prevSkill1, prevSkill2;
+    private float wealthSample = -1.0F;
+    private int placedSample;
+    private int itemsKnownSample;
+    private int placesSample;
+    private float healthSample = 20.0F;
+
+    /** Beduerfnisse aktualisieren: was hat sich in den letzten 5 Sekunden getan? */
+    private void updateNeeds(long now) {
+        de.nacedev.npcmod.ai.Needs n = npc.needs;
+        ServerLevel level = level();
+        boolean night = level.isNight();
+        de.nacedev.npcmod.social.Personality t = npc.mind().traits;
+        // Energie
+        if (npc.isSleeping()) n.add(de.nacedev.npcmod.ai.Needs.Need.ENERGY, -0.08F);
+        else n.add(de.nacedev.npcmod.ai.Needs.Need.ENERGY, (night ? 0.006F : 0.0025F) * (current instanceof PlayerSteps.Mine ? 1.5F : 1.0F));
+        // Sicherheit
+        int monsters = level.getEntitiesOfClass(net.minecraft.world.entity.monster.Monster.class, npc.getBoundingBox().inflate(16.0D)).size();
+        float hurtNow = Math.max(0.0F, healthSample - npc.getHealth()) / 6.0F;
+        healthSample = npc.getHealth();
+        float danger = 0.7F * (1.0F - npc.getHealth() / npc.getMaxHealth()) + 0.12F * Math.min(4, monsters) + Math.min(0.4F, hurtNow);
+        BlockPos feet = npc.blockPosition();
+        for (BlockPos p : BlockPos.betweenClosed(feet.offset(-2, -1, -2), feet.offset(2, 1, 2))) {
+            if (BlockRules.isLava(level.getBlockState(p))) {
+                danger += 0.3F;
+                break;
+            }
+        }
+        n.set(de.nacedev.npcmod.ai.Needs.Need.SAFETY, danger);
+        // Gesellschaft
+        n.add(de.nacedev.npcmod.ai.Needs.Need.SOCIAL, 0.004F * (0.5F + t.sociability));
+        if (npc.mind().inConversation()) n.add(de.nacedev.npcmod.ai.Needs.Need.SOCIAL, -0.08F);
+        int close = 0;
+        for (LivingEntity e : level.getEntitiesOfClass(LivingEntity.class, npc.getBoundingBox().inflate(8.0D), de.nacedev.npcmod.social.SocialWorld::isPerson)) {
+            if (e != npc && npc.mind().isFriendOrAlly(e.getUUID())) close++;
+        }
+        n.add(de.nacedev.npcmod.ai.Needs.Need.SOCIAL, -0.02F * Math.min(3, close));
+        // Neugier und Langeweile
+        n.add(de.nacedev.npcmod.ai.Needs.Need.CURIOSITY, 0.004F);
+        n.add(de.nacedev.npcmod.ai.Needs.Need.BOREDOM, 0.002F);
+        int known = seenItems.size();
+        if (known > itemsKnownSample) n.add(de.nacedev.npcmod.ai.Needs.Need.CURIOSITY, -0.1F * (known - itemsKnownSample));
+        itemsKnownSample = known;
+        int places = 0;
+        for (de.nacedev.npcmod.ai.PlaceMemory.Kind k : de.nacedev.npcmod.ai.PlaceMemory.Kind.values()) places += npc.places().count(k);
+        if (places > placesSample) n.add(de.nacedev.npcmod.ai.Needs.Need.CURIOSITY, -0.05F * Math.min(4, places - placesSample));
+        placesSample = places;
+        // Ehrgeiz und Gier: Reichtum waechst?
+        float w = de.nacedev.npcmod.ai.Economy.wealth(npc);
+        if (wealthSample >= 0.0F && w > wealthSample) {
+            n.add(de.nacedev.npcmod.ai.Needs.Need.GREED, -0.01F * (w - wealthSample) / 5.0F);
+            n.add(de.nacedev.npcmod.ai.Needs.Need.AMBITION, -0.005F * (w - wealthSample) / 5.0F);
+        }
+        wealthSample = w;
+        n.add(de.nacedev.npcmod.ai.Needs.Need.GREED, 0.002F);
+        n.add(de.nacedev.npcmod.ai.Needs.Need.AMBITION, 0.003F);
+        // Kreativitaet: Bloecke gesetzt (Haus, Stadt, Verschoenern, freies Bauen)
+        int placed = worker.placed;
+        n.add(de.nacedev.npcmod.ai.Needs.Need.CREATIVITY, 0.003F - 0.01F * Math.max(0, placed - placedSample));
+        placedSample = placed;
+        // Heimweh: nachts weit weg von zu Hause
+        double home = Math.sqrt(feet.distSqr(home()));
+        if (night && home > 48) n.add(de.nacedev.npcmod.ai.Needs.Need.COMFORT, 0.02F);
+        else if (home < 16) n.add(de.nacedev.npcmod.ai.Needs.Need.COMFORT, -0.03F - (beauty > 60 ? 0.01F : 0.0F));
+        else n.add(de.nacedev.npcmod.ai.Needs.Need.COMFORT, 0.002F);
+        StringBuilder why = new StringBuilder();
+        float r = n.reward(why);
+        if (Math.abs(r) > 0.001F) npc.aiBrain().reward(r, r > 0.3F && why.length() > 0 ? why.toString() : (r > 0 ? "Bedürfnis gestillt" : "Bedürfnisse"));
+    }
+
+    /** Langeweile durch Wiederholung: immer wieder dieselbe Taetigkeit (wird bei jeder Entscheidung geprueft). */
+    private void boredomFrom(Skill chosen) {
+        if (chosen == prevSkill1 && chosen == prevSkill2) npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.BOREDOM, 0.08F);
+        else if (chosen != prevSkill1) npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.BOREDOM, -0.06F);
+        prevSkill2 = prevSkill1;
+        prevSkill1 = chosen;
+    }
+
     /** Alle 5 Sekunden: Neues entdeckt? Neue Gegend? Gefahr? Stillstand? Selbst einen Weg gefunden? */
     private void shapeRewards(long now) {
         de.nacedev.npcmod.ai.Brain b = npc.aiBrain();
+        updateNeeds(now);
         for (int i = 0; i < npc.getInventory().getContainerSize(); i++) {
             ItemStack st = npc.getInventory().getItem(i);
             if (st.isEmpty()) continue;
@@ -602,7 +710,14 @@ public class PlayerJob extends Job {
             }
         }
         long chunk = npc.chunkPosition().toLong() ^ ((long) level().dimension().location().hashCode() << 40);
-        if (visitedChunks.size() < 4096 && visitedChunks.add(chunk) && visitedChunks.size() > 1) b.reward(0.05F, null);
+        if (visitedChunks.size() < 4096 && visitedChunks.add(chunk) && visitedChunks.size() > 1) {
+            b.reward(0.05F, null);
+            npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.CURIOSITY, -0.03F);
+            npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.BOREDOM, -0.04F);
+        } else if (current instanceof CivSteps.Explore || current instanceof CivSteps.Travel) {
+            // Immer wieder dieselbe Strecke laufen ist langweilig
+            npc.needs.add(de.nacedev.npcmod.ai.Needs.Need.BOREDOM, 0.004F);
+        }
         if (thinking.stillSince >= 0L && now - thinking.stillSince > 1200L && current != null && !(current instanceof PlayerSteps.Sleep)
                 && !(current instanceof SocialSteps.Shelter) && !(current instanceof HouseBuilder) && !(current instanceof CivSteps.Builder)
                 && !(current instanceof SmeltStep) && !(current instanceof SocialSteps.Talk)) {
@@ -635,6 +750,51 @@ public class PlayerJob extends Job {
         watchItems = items;
         watchStill = still ? watchStill + 1 : 0;
         return watchStill >= 4 || now - stepStart > 36000L;
+    }
+
+    /** Die letzten Erlebnisse (fuer das eigene Nachdenken). */
+    public String recentEvents() {
+        List<String> out = new ArrayList<>();
+        for (String h : history) {
+            int at = h.lastIndexOf('@');
+            String t = at > 0 ? h.substring(0, at) : h;
+            out.add(t.replace(" FEHL", " (ging schief)").replace(" ok", " (geschafft)"));
+        }
+        return String.join("; ", out.subList(Math.max(0, out.size() - 4), out.size()));
+    }
+
+    public boolean[] allowedSkillsPublic() {
+        return allowedSkills();
+    }
+
+    public String currentSkillTitle() {
+        return skill != null ? skill.title : current != null ? current.name() : goal;
+    }
+
+    public long secondsInSkill() {
+        return Math.max(0L, (level().getGameTime() - stepStart) / 20L);
+    }
+
+    public int problemCount() {
+        return thinking.problems;
+    }
+
+    public String problemsText() {
+        StringBuilder b = new StringBuilder();
+        if (!thinking.lastThought.isEmpty()) b.append(thinking.lastThought);
+        if (npc.needs.get(de.nacedev.npcmod.ai.Needs.Need.BOREDOM) > 0.6F) {
+            if (b.length() > 0) b.append(" ");
+            b.append("Du machst seit einer Weile immer das Gleiche.");
+        }
+        if (npc.hunger.food <= 6 && !hasFood()) {
+            if (b.length() > 0) b.append(" ");
+            b.append("Du hast Hunger und nichts zu essen.");
+        }
+        if (npc.mind().xp.fightsLost >= 2) {
+            if (b.length() > 0) b.append(" ");
+            b.append("Du hast schon ").append(npc.mind().xp.fightsLost).append(" Kämpfe verloren.");
+        }
+        return b.toString();
     }
 
     private void remember(String what) {
@@ -764,6 +924,11 @@ public class PlayerJob extends Job {
         float[] s = senses();
         boolean[] ok = allowedSkills();
         float[] inst = instinct(ok);
+        de.nacedev.npcmod.ai.BigBrain big = de.nacedev.npcmod.ai.SharedBrains.big();
+        de.nacedev.npcmod.ai.BigBrain.State bs = big != null ? perceive(s) : null;
+        brain.external = big != null ? big.q(bs) : null;
+        brain.externalWeight = big != null ? big.weight() : 0.0F;
+        brain.advice = thoughts.advice(ok, now);
         int a = brain.choose(s, ok, inst, npc.getRandom());
         if (a < 0) return null;
         Step step = make(Skill.byIndex(a));
@@ -771,7 +936,9 @@ public class PlayerJob extends Job {
             // Ging doch nicht: daraus lernen, dann dem Instinkt folgen
             brain.begin(a, s, now);
             brain.reward(-0.3F, null);
-            brain.finish(s, ok, false, now, npc.getRandom());
+            float r0 = brain.finish(s, ok, false, now, npc.getRandom());
+            if (big != null) big.remember(bs, a, r0, bs, ok, false, new float[de.nacedev.npcmod.ai.BigBrain.PRED]);
+            if (brain.followedAdvice) thoughts.adviceResult(false, r0, brain.avgReward);
             ok[a] = false;
             a = -1;
             float best = 0.0F;
@@ -787,10 +954,54 @@ public class PlayerJob extends Job {
             brain.lastWhy = "Instinkt";
         }
         brain.begin(a, s, now);
+        bigState = bs;
+        followingAdvice = brain.followedAdvice;
         skill = Skill.byIndex(a);
+        boredomFrom(skill);
         wealthAtStart = de.nacedev.npcmod.ai.Economy.wealth(npc);
         lastChoice = skill.title + " (" + brain.lastWhy + ")";
         return step;
+    }
+
+    /** Was er gerade sieht und spuert, fuer das Grosshirn. */
+    de.nacedev.npcmod.ai.BigBrain.State perceive(float[] s) {
+        return new de.nacedev.npcmod.ai.BigBrain.State(de.nacedev.npcmod.ai.Perception.capture(npc), s.clone());
+    }
+
+    @Nullable
+    private de.nacedev.npcmod.ai.BigBrain.State bigState;
+    private boolean followingAdvice;
+    /** Letzte Ueberraschung (wie falsch das Grosshirn den Ausgang vorhergesagt hat). */
+    public float lastSurprise;
+    /** Eigenes Nachdenken mit dem Sprachmodell. */
+    public final de.nacedev.npcmod.ai.llm.Thoughts thoughts = new de.nacedev.npcmod.ai.llm.Thoughts();
+
+    /**
+     * Entscheidung abschliessen: Ueberraschung (Neugier) bewerten, persoenliches Gehirn lernen lassen und die
+     * Erfahrung ans Grosshirn weitergeben.
+     */
+    private void finishDecision(boolean end) {
+        de.nacedev.npcmod.ai.Brain brain = npc.aiBrain();
+        int action = brain.currentAction();
+        long now = level().getGameTime();
+        float[] s2 = senses();
+        boolean[] ok2 = allowedSkills();
+        de.nacedev.npcmod.ai.BigBrain big = de.nacedev.npcmod.ai.SharedBrains.big();
+        de.nacedev.npcmod.ai.BigBrain.State bs = bigState, bs2 = null;
+        float[] change = null;
+        if (big != null && bs != null && action >= 0) {
+            bs2 = perceive(s2);
+            change = de.nacedev.npcmod.ai.BigBrain.change(bs.senses(), s2);
+            float sur = big.surprise(bs, action, change);
+            lastSurprise = sur;
+            // Neugier: was anders kam als erwartet, war lehrreich
+            if (sur > 0.03F && !end) brain.reward(Math.min(0.8F, sur * 2.0F), "Neues verstanden");
+        }
+        float r = brain.finish(s2, ok2, end, now, npc.getRandom());
+        if (big != null && bs != null && action >= 0) big.remember(bs, action, r, end ? null : bs2, ok2, end, change);
+        if (followingAdvice) thoughts.adviceResult(true, r, brain.avgReward);
+        followingAdvice = false;
+        bigState = null;
     }
 
     /** Aufgabe vorbei: Belohnung abrechnen und lernen. */
@@ -804,7 +1015,7 @@ public class PlayerJob extends Job {
         thinking.onSkillEnd(skill, result == Step.DONE);
         lastSkill = skill;
         lastResult = result == Step.DONE ? 1 : -1;
-        brain.finish(senses(), allowedSkills(), false, level().getGameTime(), npc.getRandom());
+        finishDecision(false);
         skill = null;
         if (brain.decisions % 25 == 0 && level().getServer() != null) de.nacedev.npcmod.ai.WorldMind.get(level().getServer()).contribute(brain);
     }
@@ -824,20 +1035,6 @@ public class PlayerJob extends Job {
         // Zu den Verbuendeten ziehen (wer treu und gesellig ist)
         BlockPos moveTo = npc.mind().settleTarget(base());
         if (moveTo != null) relocate(moveTo);
-        de.nacedev.npcmod.social.Experience xp = npc.mind().xp;
-        if (npc.getHealth() < npc.getMaxHealth() * xp.eatAt && hasFood()) return new PlayerSteps.Eat(this);
-        if (level.isNight() && bedPos != null && level.getBlockState(bedPos).getBlock() instanceof BedBlock
-                && npc.blockPosition().distSqr(bedPos) < 64 * 64 && !wantsNightHunt()) {
-            return new PlayerSteps.Sleep(this, bedPos);
-        }
-        if (level.isNight() && xp.cautionNight >= 0.35F && houseBuilt && houseOrigin != null && !wantsNightHunt()
-                && npc.blockPosition().distSqr(houseOrigin) < 96 * 96 && npc.getBlockY() >= houseOrigin.getY() - 3) {
-            return new SocialSteps.Shelter(this, houseOrigin.offset(HouseBuilder.SIZE / 2, 0, HouseBuilder.SIZE / 2));
-        }
-        if (xp.cautionLava >= 0.4F && has(Items.BUCKET) && !has(Items.WATER_BUCKET) && now - lastBucketTry > 6000L) {
-            lastBucketTry = now;
-            return new PlayerSteps.FillBucket(this);
-        }
         if (respawned && chestOk()) {
             respawned = false;
             return new PlayerSteps.Deposit(this, baseChest,
@@ -878,7 +1075,6 @@ public class PlayerJob extends Job {
             if (timeUp) chatMaybe("Genug Nether für heute. Ich gehe zurück.");
             return new PlayerSteps.EnterPortal(this, netherPortal);
         }
-        if (npc.getHealth() < npc.getMaxHealth() * 0.7F && hasFood()) return new PlayerSteps.Eat(this);
         return null;
     }
 
@@ -893,7 +1089,6 @@ public class PlayerJob extends Job {
             npc.chat("Wir sind im End! Jetzt holen wir uns den Drachen!");
         }
         inEndNow = true;
-        if (npc.getHealth() < npc.getMaxHealth() * 0.5F && hasFood()) return new PlayerSteps.Eat(this);
         return null;
     }
 
@@ -1027,6 +1222,15 @@ public class PlayerJob extends Job {
         s[77] = level.isNight() && bedPos == null ? 1.0F : 0.0F;
         s[78] = log((int) de.nacedev.npcmod.ai.Economy.wealth(npc), 1000);
         s[79] = Math.min(1.0F, thinking.problems / 10.0F);
+        // Koerper und Beduerfnisse (wie ein Spieler: Hunger, Muedigkeit, Langeweile ...)
+        de.nacedev.npcmod.ai.Needs needs = npc.needs;
+        for (int ni = 0; ni < de.nacedev.npcmod.ai.Needs.COUNT; ni++) s[80 + ni] = needs.level[ni];
+        s[90] = npc.hunger.food / 20.0F;
+        s[91] = npc.hunger.saturation / 20.0F;
+        s[92] = hasFood() ? 1.0F : 0.0F;
+        s[93] = bedPos != null ? 1.0F : 0.0F;
+        s[94] = log(buildMaterial(), 64);
+        s[95] = Math.min(1.0F, npc.mind().xp.fightsLost / 5.0F);
         return s;
     }
 
@@ -1078,11 +1282,13 @@ public class PlayerJob extends Job {
             ok[Skill.GOLD.ordinal()] = pick >= 0;
             ok[Skill.EXPLORE.ordinal()] = true;
             ok[Skill.RETURN.ordinal()] = netherPortal != null;
+            ok[Skill.EAT.ordinal()] = canEat();
             return ok;
         }
         if (dim == Level.END) {
             ok[Skill.DRAGON.ordinal()] = !dragonDead();
             ok[Skill.RETURN.ordinal()] = dragonDead();
+            ok[Skill.EAT.ordinal()] = canEat();
             return ok;
         }
         ok[Skill.WOOD.ordinal()] = true;
@@ -1109,6 +1315,11 @@ public class PlayerJob extends Job {
         ok[Skill.TOWN.ordinal()] = houseBuilt && townAllowed();
         ok[Skill.EXPLORE.ordinal()] = true;
         ok[Skill.RETURN.ordinal()] = npc.blockPosition().distSqr(home()) > 160 * 160;
+        ok[Skill.EAT.ordinal()] = canEat();
+        ok[Skill.SLEEP.ordinal()] = canSleep();
+        ok[Skill.BUILD.ordinal()] = houseBuilt && houseOrigin != null && buildMaterial() >= 20;
+        // Was der Besitzer mit dem Zauberstab gesperrt hat, kommt nicht in Frage
+        for (Skill sk : Skill.ALL) if (npc.settings.skillDisabled(sk.name())) ok[sk.ordinal()] = false;
         return ok;
     }
 
@@ -1127,6 +1338,7 @@ public class PlayerJob extends Job {
         if (ok[Skill.TRADE.ordinal()] && hasSurplus()) v[Skill.TRADE.ordinal()] = Math.max(v[Skill.TRADE.ordinal()], 0.45F);
         if (ok[Skill.TOWN.ordinal()]) v[Skill.TOWN.ordinal()] = Math.max(v[Skill.TOWN.ordinal()], 0.5F);
         if (ok[Skill.EXPLORE.ordinal()]) v[Skill.EXPLORE.ordinal()] = Math.max(v[Skill.EXPLORE.ordinal()], 0.1F);
+        if (ok[Skill.BUILD.ordinal()]) v[Skill.BUILD.ordinal()] = Math.max(v[Skill.BUILD.ordinal()], 0.7F * npc.needs.get(de.nacedev.npcmod.ai.Needs.Need.CREATIVITY));
         return v;
     }
 
@@ -1135,6 +1347,9 @@ public class PlayerJob extends Job {
     private Skill instinctSkill() {
         ServerLevel level = level();
         net.minecraft.resources.ResourceKey<Level> dim = level.dimension();
+        // Koerper zuerst: Hunger und Muedigkeit (nur das Startgefuehl - gelernt wird spaeter selbst)
+        if (canEat() && (npc.hunger.food <= 14 || npc.getHealth() < npc.getMaxHealth() * 0.5F && npc.hunger.food < 20)) return Skill.EAT;
+        if (dim == Level.OVERWORLD && canSleep()) return Skill.SLEEP;
         if (dim == Level.END) return dragonDead() ? Skill.RETURN : Skill.DRAGON;
         if (dim == Level.NETHER) {
             if (rods() * 2 + powder() < eyesStillNeeded()) return Skill.BLAZE;
@@ -1275,6 +1490,12 @@ public class PlayerJob extends Job {
             case EXPLORE:
                 if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.NetherExplore(this, netherPortal) : null;
                 return new CivSteps.Explore(this);
+            case EAT:
+                return hasFood() ? new PlayerSteps.Eat(this) : null;
+            case SLEEP:
+                return bedPos != null ? new PlayerSteps.Sleep(this, bedPos) : null;
+            case BUILD:
+                return CivSteps.FreeBuild.create(this);
             case RETURN:
                 if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.EnterPortal(this, netherPortal) : null;
                 if (level.dimension() == Level.END) return new DragonSteps.LeaveEnd(this);
@@ -1573,6 +1794,48 @@ public class PlayerJob extends Job {
         t.putString("Kinds", k.toString());
         de.nacedev.npcmod.util.PlanWalker w = mover.walker();
         t.putString("Plans", w.plansMade + "x selbst geplant, " + w.blocksBroken + " abgebaut, " + w.blocksPlaced + " gesetzt");
+        // 1.4: Denken, Beduerfnisse, Grosshirn, Kampf-Gehirn
+        t.putString("Thought", thoughts.thought);
+        t.putLong("ThoughtAge", thoughts.thoughtAt < 0 ? -1L : (level().getGameTime() - thoughts.thoughtAt) / 20L);
+        t.putString("Suggest", thoughts.suggestion == null ? "" : thoughts.suggestion.title);
+        t.putFloat("Trust", thoughts.trust);
+        t.putInt("Followed", thoughts.followed);
+        t.putInt("FollowedGood", thoughts.followedGood);
+        t.putString("Llm", de.nacedev.npcmod.ai.llm.Llm.state());
+        int[] nd = new int[de.nacedev.npcmod.ai.Needs.COUNT];
+        for (int i = 0; i < nd.length; i++) nd[i] = Math.round(npc.needs.level[i] * 100.0F);
+        t.putIntArray("Needs", nd);
+        t.putInt("Food", npc.hunger.food);
+        t.putFloat("Saturation", npc.hunger.saturation);
+        de.nacedev.npcmod.ai.BigBrain big = de.nacedev.npcmod.ai.SharedBrains.bigAny();
+        t.putLong("BigParams", de.nacedev.npcmod.ai.BigBrain.parameters());
+        if (big != null) {
+            t.putString("BigStatus", big.ready ? big.status : "lädt ...");
+            t.putLong("BigSteps", big.trainSteps.get());
+            t.putLong("BigExp", big.experiences.get());
+            t.putFloat("BigWeight", big.weight());
+            t.putFloat("BigQErr", big.lastQError);
+            t.putFloat("BigPredErr", big.lastPredError);
+        } else {
+            t.putString("BigStatus", de.nacedev.npcmod.NpcConfig.bigBrain() ? "startet ..." : "aus (Config)");
+        }
+        t.putFloat("Surprise", lastSurprise);
+        de.nacedev.npcmod.ai.CombatBrain cb = de.nacedev.npcmod.ai.SharedBrains.combat();
+        if (cb != null) {
+            t.putInt("CombatParams", cb.parameters());
+            t.putLong("CombatDecisions", cb.decisions);
+            t.putString("Combat", cb.summary());
+        }
+        if (npc.combatGoal != null) t.putString("LastMove", npc.combatGoal.lastMove);
+        t.putInt("Crits", npc.critHits);
+        StringBuilder st = new StringBuilder();
+        for (int i = 0; i < style.length; i++) {
+            if (style[i] == 0.0F) continue;
+            if (st.length() > 0) st.append(", ");
+            st.append(CivSteps.FreeBuild.KINDS[i]).append(" ").append(Math.round(style[i] * 100.0F)).append("%");
+        }
+        t.putString("Style", st.toString());
+        t.putInt("Disabled", npc.settings.disabledSkills.size());
         return t;
     }
 
@@ -1617,6 +1880,15 @@ public class PlayerJob extends Job {
     }
 
     /** Nur fuer Tests: hier steht schon ein fertiges Haus. */
+    /** Wie viele eigene Bauwerke (Turm, Garten, Weg, Skulptur) er schon gebaut hat. */
+    public int freeBuildCount() {
+        return freeBuilds.size();
+    }
+
+    public String lastFreeBuildName() {
+        return lastFreeBuildKind < 0 ? "-" : CivSteps.FreeBuild.KINDS[lastFreeBuildKind];
+    }
+
     public void debugSetHouse(BlockPos origin) {
         houseOrigin = origin.immutable();
         houseBuilt = true;
@@ -1876,6 +2148,11 @@ public class PlayerJob extends Job {
         putPos(t, "MineEntrance", mineEntrance);
         t.putInt("MineRestarts", mineRestarts);
         t.putBoolean("EndVisited", endVisited);
+        int[] st = new int[style.length];
+        for (int i = 0; i < st.length; i++) st[i] = Float.floatToIntBits(style[i]);
+        t.putIntArray("Style", st);
+        t.putLongArray("FreeBuilds", freeBuilds.stream().mapToLong(BlockPos::asLong).toArray());
+        t.putInt("LastFreeBuild", lastFreeBuildKind);
         t.putInt("Beauty", beauty);
         t.putString("BeautyFlaws", beautyFlaws);
         ListTag ms = new ListTag();
@@ -1907,6 +2184,11 @@ public class PlayerJob extends Job {
         mineEntrance = getPos(t, "MineEntrance");
         mineRestarts = t.getInt("MineRestarts");
         endVisited = t.getBoolean("EndVisited");
+        int[] st = t.getIntArray("Style");
+        if (st.length == style.length) for (int i = 0; i < st.length; i++) style[i] = Float.intBitsToFloat(st[i]);
+        freeBuilds.clear();
+        for (long l : t.getLongArray("FreeBuilds")) freeBuilds.add(BlockPos.of(l));
+        lastFreeBuildKind = t.contains("LastFreeBuild") ? t.getInt("LastFreeBuild") : -1;
         beauty = t.contains("Beauty") ? t.getInt("Beauty") : -1;
         beautyFlaws = t.getString("BeautyFlaws");
         milestones.clear();

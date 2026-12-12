@@ -98,7 +98,6 @@ public final class NpcWorldCommand {
             send(src, Component.literal("Freunde: " + names(m.friends())).withStyle(ChatFormatting.GREEN));
             send(src, Component.literal("Feinde: " + names(m.enemies())).withStyle(ChatFormatting.RED));
             if (m.xp.lastDeath != null) send(src, Component.literal("Zuletzt gestorben: " + m.xp.lastDeath + " (insgesamt " + m.xp.totalDeaths() + ")"));
-            for (String l : m.xp.lessons()) send(src, Component.literal("Gelernt: " + l).withStyle(ChatFormatting.GOLD));
             String w = m.learnedSummary();
             if (!w.isBlank()) send(src, Component.literal(w).withStyle(ChatFormatting.AQUA));
             List<de.nacedev.npcmod.social.Memory> mem = m.memories();
