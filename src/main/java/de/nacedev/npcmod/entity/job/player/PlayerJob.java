@@ -425,6 +425,31 @@ public class PlayerJob extends Job {
         return count(s -> PlayerSteps.isFood(s, npc)) > 0;
     }
 
+    /** Das eigene Feld (Mitte), falls schon angelegt. */
+    @Nullable
+    public BlockPos field;
+
+    boolean hasHoe() {
+        return Inv.countAll(npc, s -> s.getItem() instanceof net.minecraft.world.item.HoeItem) > 0;
+    }
+
+    /** Die Hacke nutzt sich ab wie beim Spieler. */
+    void useHoe() {
+        int slot = Inv.findSlot(npc.getInventory(), s -> s.getItem() instanceof net.minecraft.world.item.HoeItem);
+        if (slot < 0) return;
+        ItemStack hoe = npc.getInventory().getItem(slot);
+        if (hoe.isDamageableItem() && hoe.hurt(1, npc.getRandom(), null)) {
+            hoe.shrink(1);
+            npc.getInventory().setChanged();
+        }
+    }
+
+    private boolean diamondArmor(EquipmentSlot slot) {
+        return npc.getItemBySlot(slot).getItem() instanceof ArmorItem a && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.DIAMOND
+                || Inv.count(npc.getInventory(), st -> st.getItem() instanceof ArmorItem a && a.getEquipmentSlot() == slot
+                && a.getMaterial() == net.minecraft.world.item.ArmorMaterials.DIAMOND) > 0;
+    }
+
     boolean hasTable() {
         return (baseTable != null && level().getBlockState(baseTable).is(Blocks.CRAFTING_TABLE)) || has(Items.CRAFTING_TABLE);
     }
@@ -487,6 +512,8 @@ public class PlayerJob extends Job {
     @Nullable
     private Skill skill;
     private float wealthAtStart;
+    /** Wann die laufende Taetigkeit begonnen hat (fuer den Ertrag pro Minute). */
+    private long skillStart;
     private String lastChoice = "";
     /** Waechter: merkt, wenn ein Schritt nicht mehr vorankommt. */
     private long stepStart;
@@ -918,6 +945,7 @@ public class PlayerJob extends Job {
                 npc.aiBrain().begin(debugForce.ordinal(), senses(), level().getGameTime());
                 skill = debugForce;
                 wealthAtStart = de.nacedev.npcmod.ai.Economy.wealth(npc);
+                skillStart = level().getGameTime();
             }
             return s;
         }
@@ -970,8 +998,64 @@ public class PlayerJob extends Job {
         skill = Skill.byIndex(a);
         boredomFrom(skill);
         wealthAtStart = de.nacedev.npcmod.ai.Economy.wealth(npc);
+        skillStart = now;
         lastChoice = skill.title + " (" + brain.lastWhy + ")";
         return step;
+    }
+
+    // ------------------------------------------------------------------ Effizienz
+
+    /** Was sich lohnt (Ertrag pro Minute je Taetigkeit und Weg) - selbst gemessen und von Freunden gehoert. */
+    public final de.nacedev.npcmod.ai.Efficiency efficiency = new de.nacedev.npcmod.ai.Efficiency();
+    /** Welcher Weg fuer die laufende Taetigkeit gewaehlt wurde (z.B. "IRON:stelle"). */
+    @Nullable
+    private String method;
+
+    static boolean gathering(Skill s) {
+        return switch (s) {
+            case WOOD, STONE, IRON, DIAMOND, GOLD, FOOD, BLAZE, PEARL, ARCHERY, FARM -> true;
+            default -> false;
+        };
+    }
+
+    /**
+     * Erz holen: bekannte Stelle oder Stollen? Gewaehlt nach dem, was sich bisher gelohnt hat. Gibt den Ausflug zur
+     * bekannten Stelle zurueck oder null (dann wird ein Stollen gegraben).
+     */
+    @Nullable
+    private Step oreMethod(Skill sk, de.nacedev.npcmod.ai.PlaceMemory.Kind kind, Predicate<net.minecraft.world.level.block.state.BlockState> ore, String title, int tier) {
+        CivSteps.OreTrip trip = CivSteps.OreTrip.create(this, kind, ore, title, tier);
+        if (trip == null) {
+            method = sk.name() + ":stollen";
+            return null;
+        }
+        // Erste Schaetzung (bevor er es selbst probiert hat): eine bekannte Ader ist meist schneller
+        float guess = sk == Skill.DIAMOND ? 40.0F : sk == Skill.GOLD ? 15.0F : 12.0F;
+        int m = efficiency.choose(sk.name(), new String[]{"stelle", "stollen"}, new float[]{guess, guess * 0.5F}, npc.getRandom());
+        if (m == 0) {
+            method = sk.name() + ":stelle";
+            return trip;
+        }
+        method = sk.name() + ":stollen";
+        return null;
+    }
+
+    /** Am Ende einer Sammel-Taetigkeit: Ertrag pro Minute messen, mit dem Ueblichen vergleichen, daraus lernen. */
+    private void measureEfficiency(Skill sk, float gained, long ticks) {
+        if (!gathering(sk) || ticks < 60L) {
+            method = null;
+            return;
+        }
+        de.nacedev.npcmod.ai.Efficiency e = efficiency;
+        float minutes = Math.max(100L, ticks) / 1200.0F;
+        float rate = gained / minutes;
+        if (e.samples >= 3) {
+            float bonus = net.minecraft.util.Mth.clamp((rate - e.avgRate) / Math.max(2.0F, Math.abs(e.avgRate)), -1.0F, 1.0F) * 0.6F;
+            npc.aiBrain().reward(bonus, bonus > 0.3F ? "Effizient gearbeitet" : bonus < -0.3F ? "Uneffizient" : null);
+        }
+        e.record(sk.name(), gained, ticks, true);
+        if (method != null && method.startsWith(sk.name() + ":")) e.record(method, gained, ticks, false);
+        method = null;
     }
 
     /** Was er gerade sieht und spuert, fuer das Grosshirn. */
@@ -1021,6 +1105,7 @@ public class PlayerJob extends Job {
         de.nacedev.npcmod.ai.Brain brain = npc.aiBrain();
         float dw = de.nacedev.npcmod.ai.Economy.wealth(npc) - wealthAtStart;
         brain.reward(net.minecraft.util.Mth.clamp(dw * 0.03F, -3.0F, 3.0F), dw >= 30.0F ? "reicher geworden" : dw <= -30.0F ? "Sachen verloren" : null);
+        measureEfficiency(skill, dw, level().getGameTime() - skillStart);
         if (result == Step.DONE) brain.reward(0.2F, null);
         else brain.reward(-0.4F, skill.title + " ging schief");
         thinking.onSkillEnd(skill, result == Step.DONE);
@@ -1329,6 +1414,7 @@ public class PlayerJob extends Job {
         ok[Skill.EAT.ordinal()] = canEat();
         ok[Skill.SLEEP.ordinal()] = canSleep();
         ok[Skill.BUILD.ordinal()] = houseBuilt && houseOrigin != null && buildMaterial() >= 20;
+        ok[Skill.FARM.ordinal()] = houseBuilt && houseOrigin != null && hasHoe();
         // Was der Besitzer mit dem Zauberstab gesperrt hat, kommt nicht in Frage
         for (Skill sk : Skill.ALL) if (npc.settings.skillDisabled(sk.name())) ok[sk.ordinal()] = false;
         return ok;
@@ -1350,6 +1436,8 @@ public class PlayerJob extends Job {
         if (ok[Skill.TOWN.ordinal()]) v[Skill.TOWN.ordinal()] = Math.max(v[Skill.TOWN.ordinal()], 0.5F);
         if (ok[Skill.EXPLORE.ordinal()]) v[Skill.EXPLORE.ordinal()] = Math.max(v[Skill.EXPLORE.ordinal()], 0.1F);
         if (ok[Skill.BUILD.ordinal()]) v[Skill.BUILD.ordinal()] = Math.max(v[Skill.BUILD.ordinal()], 0.7F * npc.needs.get(de.nacedev.npcmod.ai.Needs.Need.CREATIVITY));
+        // Bauchgefuehl: wer kaum Essen hat und ein Feld bestellen kann, sollte das tun
+        if (ok[Skill.FARM.ordinal()] && count(s -> PlayerSteps.isFood(s, npc)) < 4) v[Skill.FARM.ordinal()] = Math.max(v[Skill.FARM.ordinal()], 0.4F);
         return v;
     }
 
@@ -1432,16 +1520,22 @@ public class PlayerJob extends Job {
                 int need = Math.max(6, Math.min(ironStillNeeded(), 24));
                 int have = count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON));
                 int want = have + need;
+                Step trip = oreMethod(Skill.IRON, de.nacedev.npcmod.ai.PlaceMemory.Kind.IRON, st -> st.is(net.minecraft.tags.BlockTags.IRON_ORES), "Holt Eisen", 1);
+                if (trip != null) return trip;
                 return new PlayerSteps.Mine(this, 16, () -> count(s -> s.is(Tags.Items.INGOTS_IRON)) + count(s -> s.is(Items.RAW_IRON)) >= want
                         && count(s -> s.is(ItemTags.COALS)) >= 4, "Sucht Eisen (Y 16)", false);
             }
             case DIAMOND: {
                 int d = count(s -> s.is(Tags.Items.GEMS_DIAMOND));
+                Step trip = oreMethod(Skill.DIAMOND, de.nacedev.npcmod.ai.PlaceMemory.Kind.DIAMOND, st -> st.is(net.minecraft.tags.BlockTags.DIAMOND_ORES), "Holt Diamanten", 2);
+                if (trip != null) return trip;
                 return new PlayerSteps.Mine(this, -54, () -> count(s -> s.is(Tags.Items.GEMS_DIAMOND)) >= Math.max(3, d + 2), "Sucht Diamanten (Y -54)", false);
             }
             case GOLD: {
                 if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.NetherExplore(this, netherPortal) : null;
                 int g = gold();
+                Step trip = oreMethod(Skill.GOLD, de.nacedev.npcmod.ai.PlaceMemory.Kind.GOLD, st -> st.is(net.minecraft.tags.BlockTags.GOLD_ORES), "Holt Gold", 2);
+                if (trip != null) return trip;
                 return new PlayerSteps.Mine(this, -20, () -> gold() >= g + 8, "Sucht Gold (Y -20)", false);
             }
             case CRAFT: {
@@ -1507,6 +1601,8 @@ public class PlayerJob extends Job {
                 return bedPos != null ? new PlayerSteps.Sleep(this, bedPos) : null;
             case BUILD:
                 return CivSteps.FreeBuild.create(this);
+            case FARM:
+                return CivSteps.Farm.create(this);
             case RETURN:
                 if (level.dimension() == Level.NETHER) return netherPortal != null ? new PlayerSteps.EnterPortal(this, netherPortal) : null;
                 if (level.dimension() == Level.END) return new DragonSteps.LeaveEnd(this);
@@ -1836,6 +1932,8 @@ public class PlayerJob extends Job {
             t.putInt("CombatParams", cb.parameters());
             t.putLong("CombatDecisions", cb.decisions);
             t.putString("Combat", cb.summary());
+            t.putLong("SimFights", cb.simFights);
+            t.putFloat("SimWin", cb.simWinRate);
         }
         if (npc.combatGoal != null) t.putString("LastMove", npc.combatGoal.lastMove);
         t.putInt("Crits", npc.critHits);
@@ -1847,6 +1945,7 @@ public class PlayerJob extends Job {
         }
         t.putString("Style", st.toString());
         t.putInt("Disabled", npc.settings.disabledSkills.size());
+        t.putString("Efficiency", efficiency.top(3));
         return t;
     }
 
@@ -2002,6 +2101,15 @@ public class PlayerJob extends Job {
                 pick >= 2 && !has(Items.SHIELD) && iron >= 1 ? Recipes.SHIELD : null,
                 pick < 3 && diamonds >= 3 ? Recipes.DIAMOND_PICKAXE : null,
                 pick >= 3 && sword < 3 && diamonds >= 2 ? Recipes.DIAMOND_SWORD : null,
+                // Diamantruestung: wer genug Diamanten hat, ruestet auf (das Wichtigste zuerst)
+                pick >= 3 && sword >= 3 && !diamondArmor(EquipmentSlot.CHEST) && diamonds >= 8 ? Recipes.DIAMOND_CHESTPLATE : null,
+                pick >= 3 && sword >= 3 && !diamondArmor(EquipmentSlot.LEGS) && diamonds >= 7 ? Recipes.DIAMOND_LEGGINGS : null,
+                pick >= 3 && sword >= 3 && !diamondArmor(EquipmentSlot.HEAD) && diamonds >= 5 ? Recipes.DIAMOND_HELMET : null,
+                pick >= 3 && sword >= 3 && !diamondArmor(EquipmentSlot.FEET) && diamonds >= 4 ? Recipes.DIAMOND_BOOTS : null,
+                // Fuers eigene Feld: eine Hacke, und aus Weizen wird Brot
+                houseBuilt && !hasHoe() && cobble >= 2 && pick >= 0 ? Recipes.STONE_HOE : null,
+                houseBuilt && !hasHoe() ? Recipes.WOODEN_HOE : null,
+                count(s -> s.is(Items.WHEAT)) >= 3 && count(s -> s.is(Items.BREAD)) < 16 ? Recipes.BREAD : null,
                 pick >= 3 && !has(Items.BUCKET) && !has(Items.WATER_BUCKET) && iron >= 3 ? Recipes.BUCKET : null,
                 bedPos == null && !has(Items.WHITE_BED) && count(s -> s.is(ItemTags.WOOL)) >= 3 ? Recipes.BED : null,
         };
@@ -2164,6 +2272,8 @@ public class PlayerJob extends Job {
         t.putIntArray("Style", st);
         t.putLongArray("FreeBuilds", freeBuilds.stream().mapToLong(BlockPos::asLong).toArray());
         t.putInt("LastFreeBuild", lastFreeBuildKind);
+        t.put("Efficiency", efficiency.save());
+        if (field != null) t.putLong("Field", field.asLong());
         t.putInt("Beauty", beauty);
         t.putString("BeautyFlaws", beautyFlaws);
         ListTag ms = new ListTag();
@@ -2200,6 +2310,8 @@ public class PlayerJob extends Job {
         freeBuilds.clear();
         for (long l : t.getLongArray("FreeBuilds")) freeBuilds.add(BlockPos.of(l));
         lastFreeBuildKind = t.contains("LastFreeBuild") ? t.getInt("LastFreeBuild") : -1;
+        efficiency.load(t.getCompound("Efficiency"));
+        field = t.contains("Field") ? BlockPos.of(t.getLong("Field")) : null;
         beauty = t.contains("Beauty") ? t.getInt("Beauty") : -1;
         beautyFlaws = t.getString("BeautyFlaws");
         milestones.clear();

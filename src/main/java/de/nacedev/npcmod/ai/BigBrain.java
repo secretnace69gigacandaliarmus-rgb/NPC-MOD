@@ -42,7 +42,25 @@ public final class BigBrain {
     public record State(long[] bits, float[] senses) {
     }
 
-    private record Exp(State s, int a, float r, State s2, boolean[] ok2, boolean end, float[] pred) {
+    private static final class Exp {
+        final State s;
+        final int a;
+        final float r;
+        final State s2;
+        final boolean[] ok2;
+        final boolean end;
+        final float[] pred;
+        float prio = 2.0F;
+
+        Exp(State s, int a, float r, State s2, boolean[] ok2, boolean end, float[] pred) {
+            this.s = s;
+            this.a = a;
+            this.r = r;
+            this.s2 = s2;
+            this.ok2 = ok2;
+            this.end = end;
+            this.pred = pred;
+        }
     }
 
     // Gewichte: w1 eingangsweise (w1[i * H1 + o]), alle anderen ausgangsweise (w[o * in + i])
@@ -220,7 +238,16 @@ public final class BigBrain {
     private Exp sample(boolean newest) {
         synchronized (replay) {
             if (size == 0) return null;
-            return replay[newest ? (head - 1 + REPLAY) % REPLAY : rnd.nextInt(size)];
+            if (newest) return replay[(head - 1 + REPLAY) % REPLAY];
+            // Priorisiert: lehrreiche (ueberraschende) Erlebnisse oefter wiederholen
+            Exp e = replay[rnd.nextInt(size)];
+            if (rnd.nextInt(4) != 0) {
+                for (int c = 0; c < 2; c++) {
+                    Exp o = replay[rnd.nextInt(size)];
+                    if (o != null && (e == null || o.prio > e.prio)) e = o;
+                }
+            }
+            return e;
         }
     }
 
@@ -371,6 +398,7 @@ public final class BigBrain {
             for (int o = 0; o < H1; o++) w1[base + o] -= LR1 * g1[o] * x;
         }
         for (int o = 0; o < H1; o++) b1[o] -= LR1 * g1[o];
+        e.prio = Math.abs(q - t) + (e.pred != null ? (float) Math.sqrt(perr / PRED) : 0.0F) + 0.05F;
         lastQError = lastQError * 0.99F + Math.abs(q - t) * 0.01F;
         if (e.pred != null) lastPredError = lastPredError * 0.99F + perr / PRED * 0.01F;
         if (trainSteps.incrementAndGet() % 2000 == 0) copyTarget();

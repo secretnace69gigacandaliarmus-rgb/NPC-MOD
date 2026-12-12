@@ -32,7 +32,8 @@ public final class Brain {
     /** Woher Belohnungen kommen (fuer die Anzeige). */
     public enum Kind {
         PROGRESS("Fortschritt"), WEALTH("Reichtum"), SOCIAL("Freunde & Familie"), TEAM("Team"), CURIOSITY("Neugier"),
-        THINKING("Nachdenken"), SAFETY("Gefahr & Schaden"), FAILURE("Fehlschläge"), NEEDS("Bedürfnisse"), FIGHT("Kämpfen");
+        THINKING("Nachdenken"), SAFETY("Gefahr & Schaden"), FAILURE("Fehlschläge"), NEEDS("Bedürfnisse"), FIGHT("Kämpfen"),
+        EFFICIENCY("Effizienz");
 
         public final String title;
 
@@ -47,7 +48,24 @@ public final class Brain {
     public final float[][] fixValue = new float[ProblemSolver.Diagnosis.values().length][ProblemSolver.Fix.values().length];
     public final int[][] fixTries = new int[ProblemSolver.Diagnosis.values().length][ProblemSolver.Fix.values().length];
 
-    private record Exp(float[] s, int a, float r, float[] s2, boolean[] ok2, boolean end) {
+    private static final class Exp {
+        final float[] s;
+        final int a;
+        final float r;
+        final float[] s2;
+        final boolean[] ok2;
+        final boolean end;
+        /** Wie lehrreich (ueberraschend) das Erlebnis war - solche werden oefter wiederholt. */
+        float prio = 2.0F;
+
+        Exp(float[] s, int a, float r, float[] s2, boolean[] ok2, boolean end) {
+            this.s = s;
+            this.a = a;
+            this.r = r;
+            this.s2 = s2;
+            this.ok2 = ok2;
+            this.end = end;
+        }
     }
 
     public NeuralNet net;
@@ -192,6 +210,7 @@ public final class Brain {
         String w = why == null ? "" : why.toLowerCase(java.util.Locale.ROOT);
         if (w.startsWith("team")) return Kind.TEAM;
         if (w.contains("kampf")) return Kind.FIGHT;
+        if (w.contains("effizient")) return Kind.EFFICIENCY;
         if (w.contains("gestillt") || w.contains("bedürfnis")) return Kind.NEEDS;
         if (w.contains("nachgedacht") || w.contains("problem") || w.contains("befreit")) return Kind.THINKING;
         if (w.contains("gestorben") || w.contains("verletzt") || w.contains("lava") || w.contains("festgesteckt") || w.contains("unerreichbar")
@@ -241,16 +260,31 @@ public final class Brain {
         Exp[] all = replay.toArray(new Exp[0]);
         float errSum = 0.0F;
         for (int k = 0; k < n; k++) {
-            Exp e = k == 0 ? all[all.length - 1] : all[rnd.nextInt(all.length)];
+            Exp e;
+            if (k == 0) {
+                e = all[all.length - 1];
+            } else {
+                // Priorisiert: von drei zufaelligen Erlebnissen das lehrreichste (jedes vierte Mal ganz zufaellig)
+                e = all[rnd.nextInt(all.length)];
+                if (rnd.nextInt(4) != 0) {
+                    for (int c = 0; c < 2; c++) {
+                        Exp o = all[rnd.nextInt(all.length)];
+                        if (o.prio > e.prio) e = o;
+                    }
+                }
+            }
             float t = e.r;
-            if (!e.end) {
-                float[] q2 = target.forward(e.s2);
-                float m = -Float.MAX_VALUE;
-                for (int i = 0; i < q2.length; i++) if (e.ok2 == null || e.ok2[i]) m = Math.max(m, q2[i]);
-                if (m > -Float.MAX_VALUE) t += GAMMA * m;
+            if (!e.end && e.s2 != null) {
+                // Double-DQN: das eigene Netz waehlt, das Zielnetz bewertet (verhindert Ueberschaetzung)
+                float[] qn = net.forward(e.s2);
+                int bestA = -1;
+                for (int i = 0; i < qn.length; i++) if ((e.ok2 == null || e.ok2[i]) && (bestA < 0 || qn[i] > qn[bestA])) bestA = i;
+                if (bestA >= 0) t += GAMMA * target.forward(e.s2)[bestA];
             }
             t = Math.max(-40.0F, Math.min(40.0F, t));
-            errSum += Math.abs(net.train(e.s, e.a, t, LR));
+            float d = Math.abs(net.train(e.s, e.a, t, LR));
+            e.prio = d + 0.05F;
+            errSum += d;
             if (++updates % 300 == 0) target.copyFrom(net);
         }
         lastError = lastError * 0.9F + errSum / n * 0.1F;

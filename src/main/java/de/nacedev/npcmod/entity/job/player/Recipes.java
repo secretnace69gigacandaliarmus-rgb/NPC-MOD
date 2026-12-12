@@ -111,6 +111,13 @@ public final class Recipes {
     public static final Recipe LANTERN_TORCHES = r("torch2", "Fackeln", Items.TORCH, 4, false, new In(s -> s.is(ItemTags.COALS), 1), sticks(1));
     public static final Recipe STONE_BRICKS = r("bricks", "Steinziegel", Items.STONE_BRICKS, 4, true, item(Items.STONE, 4));
     public static final Recipe DIAMOND_SWORD = r("dsword", "Diamantschwert", Items.DIAMOND_SWORD, 1, true, diamond(2), sticks(1));
+    public static final Recipe WOODEN_HOE = r("whoe", "Holzhacke", Items.WOODEN_HOE, 1, true, planks(2), sticks(2));
+    public static final Recipe STONE_HOE = r("shoe", "Steinhacke", Items.STONE_HOE, 1, true, stone(2), sticks(2));
+    public static final Recipe BREAD = r("bread", "Brot", Items.BREAD, 1, true, item(Items.WHEAT, 3));
+    public static final Recipe DIAMOND_HELMET = r("dhelm", "Diamanthelm", Items.DIAMOND_HELMET, 1, true, diamond(5));
+    public static final Recipe DIAMOND_CHESTPLATE = r("dchest", "Diamantbrustpanzer", Items.DIAMOND_CHESTPLATE, 1, true, diamond(8));
+    public static final Recipe DIAMOND_LEGGINGS = r("dlegs", "Diamanthose", Items.DIAMOND_LEGGINGS, 1, true, diamond(7));
+    public static final Recipe DIAMOND_BOOTS = r("dboots", "Diamantstiefel", Items.DIAMOND_BOOTS, 1, true, diamond(4));
 
     // ------------------------------------------------------------------ Bretter
 

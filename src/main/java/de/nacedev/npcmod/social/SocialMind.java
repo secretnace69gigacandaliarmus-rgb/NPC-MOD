@@ -335,7 +335,14 @@ public final class SocialMind {
         if (d > 1.0F && r.trust > 0.0F && other instanceof NpcEntity o && o.isPlayerMode() && npc.isPlayerMode()) {
             int lessons = o.aiBrain().teach(npc.aiBrain(), 6 + (int) (traits.sociability * 6), npc.getRandom());
             int places = o.places().tellTo(npc.places(), now());
-            if (lessons + places > 0) npc.reward(0.05F * lessons + 0.2F * Math.min(places, 5), places > 0 ? "neue Orte erfahren" : null);
+            // ... und was sich bei ihm gelohnt hat (je mehr man ihm vertraut, desto mehr zaehlt es)
+            int tips = 0;
+            if (o.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob theirs
+                    && npc.npcBrain().job() instanceof de.nacedev.npcmod.entity.job.player.PlayerJob mine) {
+                tips = mine.efficiency.learnFrom(theirs.efficiency, Math.min(1.0F, 0.3F + r.trust / 100.0F));
+            }
+            if (lessons + places + tips > 0) npc.reward(0.05F * lessons + 0.2F * Math.min(places, 5) + 0.05F * Math.min(tips, 6),
+                    places > 0 ? "neue Orte erfahren" : tips > 0 ? "Tipps bekommen" : null);
         }
     }
 

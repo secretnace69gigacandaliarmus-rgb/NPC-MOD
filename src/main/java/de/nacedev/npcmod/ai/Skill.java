@@ -33,7 +33,8 @@ public enum Skill {
     RETURN("Nach Hause zurückkehren"),
     EAT("Essen"),
     SLEEP("Schlafen"),
-    BUILD("Bauen, worauf er Lust hat");
+    BUILD("Bauen, worauf er Lust hat"),
+    FARM("Feld bestellen");
 
     public static final Skill[] ALL = values();
     public static final int COUNT = ALL.length;

@@ -314,6 +314,306 @@ final class CivSteps {
         }
     }
 
+    // ------------------------------------------------------------------ Feld bestellen
+
+    /**
+     * Ein eigenes Weizenfeld (5 x 5) neben dem Haus: Samen aus Gras sammeln, mit der Hacke Ackerboden machen, mit
+     * Wasser in der Mitte bewaessern (wenn ein Wassereimer da ist), saeen, reifen Weizen ernten und gleich neu saeen.
+     * Aus dem Weizen backt er Brot (beim Herstellen). So hat er Essen, ohne immer weiter jagen zu muessen.
+     */
+    static final class Farm implements Step {
+        static final int R = 2;
+        private final PlayerJob job;
+        private final NpcEntity npc;
+        private int timer;
+        private int grassSearch;
+        @Nullable
+        private BlockPos target;
+        private int phase;
+        int tilled;
+        int planted;
+        int harvested;
+
+        Farm(PlayerJob job) {
+            this.job = job;
+            this.npc = job.npc();
+        }
+
+        @Nullable
+        static Step create(PlayerJob job) {
+            if (job.houseOrigin() == null || !job.hasHoe()) return null;
+            if (job.field == null) {
+                BlockPos site = FreeBuild.findSiteFor(job, job.level(), job.houseOrigin(), R * 2 + 3, job.npc().getRandom());
+                if (site == null) return null;
+                job.field = site.immutable();
+            }
+            return new Farm(job);
+        }
+
+        @Override
+        public String name() {
+            return "Bestellt sein Feld";
+        }
+
+        static boolean seeds(ItemStack s) {
+            return s.is(Items.WHEAT_SEEDS);
+        }
+
+        @Override
+        public int tick() {
+            ServerLevel level = job.level();
+            BlockPos c = job.field;
+            if (c == null) return FAILED;
+            npc.setStatus(name() + (harvested > 0 ? " · " + harvested + " geerntet" : planted > 0 ? " · " + planted + " gesät" : ""));
+            if (++timer > 3000) return done();
+            if (target != null) return work(level, target);
+            int seedCount = job.count(Farm::seeds);
+            // 1. Reifen Weizen ernten (bringt auch neue Samen)
+            BlockPos ripe = find(level, c, p -> {
+                BlockState st = level.getBlockState(p);
+                return st.getBlock() instanceof net.minecraft.world.level.block.CropBlock crop && crop.isMaxAge(st);
+            });
+            if (ripe != null) return go(ripe, 1);
+            // 2. Wasser in die Mitte (wenn ein Wassereimer da ist)
+            if (job.count(s -> s.is(Items.WATER_BUCKET)) > 0 && !level.getFluidState(c.below()).is(net.minecraft.tags.FluidTags.WATER)) return go(c.below(), 2);
+            // 3. Ackerboden machen
+            BlockPos dirt = find(level, c, p -> tillable(level, p.below()) && level.getBlockState(p).canBeReplaced() && level.getFluidState(p).isEmpty());
+            if (dirt != null && (seedCount > 0 || tilled < 4)) return go(dirt.below(), 3);
+            // 4. Saeen
+            if (seedCount > 0) {
+                BlockPos empty = find(level, c, p -> level.getBlockState(p.below()).is(Blocks.FARMLAND) && level.getBlockState(p).isAir());
+                if (empty != null) return go(empty, 4);
+            }
+            // 5. Keine Samen mehr: Gras abernten (Samen fallen manchmal heraus)
+            if (seedCount == 0 && grassSearch < 40) {
+                BlockPos grass = nearestGrass(level, npc.blockPosition(), 12);
+                if (grass != null) {
+                    grassSearch++;
+                    return go(grass, 5);
+                }
+            }
+            return done();
+        }
+
+        private int go(BlockPos p, int ph) {
+            target = p.immutable();
+            phase = ph;
+            return RUNNING;
+        }
+
+        private int work(ServerLevel level, BlockPos p) {
+            if (Mover.eyeDistSqr(npc, p) > 4.0D * 4.0D) {
+                int r = job.mover().near(p, 3.0D, false);
+                if (r == Mover.FAILED) target = null;
+                return RUNNING;
+            }
+            job.mover().stop();
+            switch (phase) {
+                case 1, 5 -> {
+                    int r = job.worker().breakBlock(p);
+                    if (r == RUNNING) return RUNNING;
+                    if (r == BlockWorker.DONE && phase == 1) {
+                        harvested++;
+                        npc.reward(0.1F, null);
+                        // gleich neu saeen
+                        if (level.getBlockState(p.below()).is(Blocks.FARMLAND) && level.getBlockState(p).isAir() && Inv.take(npc.getInventory(), Farm::seeds, 1)) {
+                            level.setBlockAndUpdate(p, Blocks.WHEAT.defaultBlockState());
+                            planted++;
+                        }
+                    }
+                }
+                case 2 -> {
+                    BlockState st = level.getBlockState(p);
+                    if (!st.isAir() && !st.canBeReplaced()) {
+                        int r = job.worker().breakBlock(p);
+                        if (r == RUNNING) return RUNNING;
+                    }
+                    if (level.getBlockState(p).isAir() || level.getBlockState(p).canBeReplaced()) {
+                        int slot = Inv.findSlot(npc.getInventory(), s -> s.is(Items.WATER_BUCKET));
+                        if (slot >= 0) {
+                            npc.getInventory().setItem(slot, new ItemStack(Items.BUCKET));
+                            level.setBlockAndUpdate(p, Blocks.WATER.defaultBlockState());
+                            level.playSound(null, p, net.minecraft.sounds.SoundEvents.BUCKET_EMPTY, net.minecraft.sounds.SoundSource.NEUTRAL, 1.0F, 1.0F);
+                        }
+                    }
+                }
+                case 3 -> {
+                    if (tillable(level, p) && level.getBlockState(p.above()).canBeReplaced()) {
+                        if (!level.getBlockState(p.above()).isAir()) level.destroyBlock(p.above(), true, npc);
+                        npc.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+                        level.setBlockAndUpdate(p, Blocks.FARMLAND.defaultBlockState());
+                        level.playSound(null, p, net.minecraft.sounds.SoundEvents.HOE_TILL, net.minecraft.sounds.SoundSource.BLOCKS, 1.0F, 1.0F);
+                        job.useHoe();
+                        tilled++;
+                    }
+                }
+                case 4 -> {
+                    if (level.getBlockState(p.below()).is(Blocks.FARMLAND) && level.getBlockState(p).isAir() && Inv.take(npc.getInventory(), Farm::seeds, 1)) {
+                        level.setBlockAndUpdate(p, Blocks.WHEAT.defaultBlockState());
+                        level.playSound(null, p, net.minecraft.sounds.SoundEvents.CROP_PLANTED, net.minecraft.sounds.SoundSource.BLOCKS, 1.0F, 1.0F);
+                        planted++;
+                    }
+                }
+                default -> {
+                }
+            }
+            target = null;
+            return RUNNING;
+        }
+
+        private int done() {
+            return tilled + planted + harvested > 0 ? DONE : FAILED;
+        }
+
+        static boolean tillable(ServerLevel level, BlockPos p) {
+            BlockState st = level.getBlockState(p);
+            return st.is(Blocks.GRASS_BLOCK) || st.is(Blocks.DIRT) || st.is(Blocks.DIRT_PATH);
+        }
+
+        /** Naechste Stelle im Feld (Pflanz-Ebene), die passt. */
+        @Nullable
+        private BlockPos find(ServerLevel level, BlockPos c, Predicate<BlockPos> test) {
+            BlockPos best = null;
+            double bd = Double.MAX_VALUE;
+            for (int dx = -R; dx <= R; dx++) {
+                for (int dz = -R; dz <= R; dz++) {
+                    if (dx == 0 && dz == 0 && level.getFluidState(c.below()).is(net.minecraft.tags.FluidTags.WATER)) continue;
+                    BlockPos p = c.offset(dx, 0, dz);
+                    if (!test.test(p)) continue;
+                    double d = p.distSqr(npc.blockPosition());
+                    if (d < bd) {
+                        bd = d;
+                        best = p;
+                    }
+                }
+            }
+            return best;
+        }
+
+        @Nullable
+        private static BlockPos nearestGrass(ServerLevel level, BlockPos from, int r) {
+            BlockPos best = null;
+            double bd = Double.MAX_VALUE;
+            for (BlockPos p : BlockPos.betweenClosed(from.offset(-r, -3, -r), from.offset(r, 3, r))) {
+                BlockState st = level.getBlockState(p);
+                if (!st.is(Blocks.GRASS) && !st.is(Blocks.TALL_GRASS) && !st.is(Blocks.FERN)) continue;
+                double d = p.distSqr(from);
+                if (d < bd) {
+                    bd = d;
+                    best = p.immutable();
+                }
+            }
+            return best;
+        }
+
+        @Override
+        public void abort() {
+            job.mover().stop();
+        }
+    }
+
+    // ------------------------------------------------------------------ Gezielt abbauen
+
+    /**
+     * Zu einem bekannten Erz gehen (selbst gesehen oder von Freunden gehoert) und die ganze Ader abbauen - statt blind
+     * einen Stollen zu graben. Ob sich das lohnt, misst er selbst (Effizienz-Lernen).
+     */
+    static final class OreTrip implements Step {
+        private final PlayerJob job;
+        private final NpcEntity npc;
+        private final PlaceMemory.Kind kind;
+        private final Predicate<BlockState> ore;
+        private final String title;
+        private final BlockPos spot;
+        private final java.util.ArrayDeque<BlockPos> vein = new java.util.ArrayDeque<>();
+        private final java.util.Set<BlockPos> seen = new java.util.HashSet<>();
+        private int timer;
+        private int fails;
+        private boolean started;
+        int mined;
+
+        private OreTrip(PlayerJob job, PlaceMemory.Kind kind, Predicate<BlockState> ore, String title, BlockPos spot) {
+            this.job = job;
+            this.npc = job.npc();
+            this.kind = kind;
+            this.ore = ore;
+            this.title = title;
+            this.spot = spot;
+        }
+
+        @Nullable
+        static OreTrip create(PlayerJob job, PlaceMemory.Kind kind, Predicate<BlockState> ore, String title, int tier) {
+            if (job.pickTier() < tier) return null;
+            ServerLevel level = job.level();
+            PlaceMemory.Place p = job.npc().places().nearest(kind, job.npc().blockPosition(), level.dimension(), level.getGameTime());
+            if (p == null || p.pos.distSqr(job.npc().blockPosition()) > 96 * 96) return null;
+            return new OreTrip(job, kind, ore, title, p.pos);
+        }
+
+        @Override
+        public String name() {
+            return title + " (bekannte Stelle)";
+        }
+
+        @Override
+        public int tick() {
+            ServerLevel level = job.level();
+            npc.setStatus(name() + (mined > 0 ? " · " + mined + " abgebaut" : ""));
+            if (++timer > 4800) return end(mined > 0 ? DONE : FAILED);
+            if (!started) {
+                started = true;
+                BlockPos found = null;
+                for (BlockPos q : BlockPos.betweenClosed(spot.offset(-2, -2, -2), spot.offset(2, 2, 2))) {
+                    if (ore.test(level.getBlockState(q)) && (found == null || q.distSqr(spot) < found.distSqr(spot))) found = q.immutable();
+                }
+                if (found == null) {
+                    // Schon weg (abgebaut, falsch gemerkt): vergessen
+                    npc.places().forget(kind, spot, 4);
+                    return FAILED;
+                }
+                vein.add(found);
+                seen.add(found);
+            }
+            while (!vein.isEmpty() && !ore.test(level.getBlockState(vein.peek()))) vein.poll();
+            if (vein.isEmpty()) return end(mined > 0 ? DONE : FAILED);
+            BlockPos target = vein.peek();
+            if (Mover.eyeDistSqr(npc, target) > 4.2D * 4.2D) {
+                int r = job.mover().near(target, 3.5D, false);
+                if (r == Mover.FAILED && ++fails > 4) {
+                    npc.places().forget(kind, spot, 4);
+                    return end(mined > 0 ? DONE : FAILED);
+                }
+                return RUNNING;
+            }
+            int r = job.worker().breakBlock(target);
+            if (r == BlockWorker.DONE) {
+                mined++;
+                vein.poll();
+                // Die Ader weiterverfolgen: alle angrenzenden Erze derselben Art
+                for (BlockPos n : BlockPos.betweenClosed(target.offset(-1, -1, -1), target.offset(1, 1, 1))) {
+                    BlockPos im = n.immutable();
+                    if (seen.size() < 48 && !seen.contains(im) && ore.test(level.getBlockState(im))) {
+                        seen.add(im);
+                        vein.add(im);
+                    }
+                }
+            } else if (r == BlockWorker.FAILED) {
+                vein.poll();
+            }
+            return RUNNING;
+        }
+
+        private int end(int result) {
+            if (mined > 0) npc.places().forget(kind, spot, 4);
+            return result;
+        }
+
+        @Override
+        public void abort() {
+            job.mover().stop();
+        }
+    }
+
     // ------------------------------------------------------------------ Freies Bauen
 
     /**
@@ -580,6 +880,13 @@ final class CivSteps {
 
         private static boolean inHouse(BlockPos o, BlockPos p) {
             return p.getX() >= o.getX() - 2 && p.getX() < o.getX() + HouseBeauty.S + 2 && p.getZ() >= o.getZ() - 2 && p.getZ() < o.getZ() + HouseBeauty.S + 2;
+        }
+
+        static BlockPos findSiteFor(PlayerJob job, ServerLevel level, BlockPos o, int size, net.minecraft.util.RandomSource rnd) {
+            BlockPos site = findSite(job, level, o, size, rnd);
+            // Das Feld nicht spaeter zubauen
+            if (site != null) job.freeBuilds.add(site.immutable());
+            return site;
         }
 
         /** Ein ebener, freier Platz in der Naehe des Hauses (nicht im Haus, nicht auf frueheren Bauten, nicht im Wasser). */

@@ -85,53 +85,66 @@ public final class SharedBrains {
             LOG.warn("Kampf-Gehirn konnte nicht geladen werden, fange neu an", e);
         }
         combat = cb;
-        if (!NpcConfig.bigBrain()) return;
         running = true;
         Path file = dataDir.resolve("npcmod_grosshirn.bin");
-        Thread t = new Thread(() -> trainLoop(file), "NPC-Grosshirn");
+        Thread t = new Thread(() -> trainLoop(file, cb), "NPC-Grosshirn");
         t.setDaemon(true);
         t.setPriority(Thread.MIN_PRIORITY);
         trainer = t;
         t.start();
     }
 
-    private static void trainLoop(Path file) {
-        BigBrain b;
-        try {
-            b = new BigBrain();
+    /** So viele Trainingskaempfe im Kopf macht das Kampf-Gehirn gleich zu Beginn (danach traeumt es langsam weiter). */
+    public static final int PRETRAIN_FIGHTS = 12000;
+
+    private static void trainLoop(Path file, CombatBrain cb) {
+        BigBrain b = null;
+        if (NpcConfig.bigBrain()) {
             try {
-                if (b.load(file)) b.status = "geladen";
-                else b.status = "neu";
-            } catch (Exception e) {
-                LOG.warn("Grosshirn konnte nicht geladen werden, fange neu an", e);
-                b.status = "neu";
+                b = new BigBrain();
+                try {
+                    if (b.load(file)) b.status = "geladen";
+                    else b.status = "neu";
+                } catch (Exception e) {
+                    LOG.warn("Grosshirn konnte nicht geladen werden, fange neu an", e);
+                    b.status = "neu";
+                }
+                b.ready = true;
+                big = b;
+            } catch (OutOfMemoryError e) {
+                LOG.error("Zu wenig Arbeitsspeicher fuer das Grosshirn - es bleibt aus (in der Config abschaltbar).");
+                b = null;
             }
-            b.ready = true;
-            big = b;
-        } catch (OutOfMemoryError e) {
-            LOG.error("Zu wenig Arbeitsspeicher fuer das Grosshirn - es bleibt aus (in der Config abschaltbar).");
-            return;
         }
+        CombatSim sim = new CombatSim(System.nanoTime());
+        RandomSource rnd = RandomSource.create();
         long lastSave = System.currentTimeMillis();
         long lastRehearse = 0L;
+        long lastDream = 0L;
         while (running) {
             try {
                 long t0 = System.nanoTime();
-                int n = b.trainSome(4);
                 long now = System.currentTimeMillis();
-                if (n > 0) {
+                int work = 0;
+                // Training im Kopf: erst viel (Grundausbildung), dann ab und zu ein Traum-Kampf
+                if (cb.simFights < PRETRAIN_FIGHTS || now - lastDream > 3000L) {
+                    work += cb.simTrain(sim, 10, rnd);
+                    if (cb.simFights >= PRETRAIN_FIGHTS) lastDream = now;
+                }
+                if (b != null) work += b.trainSome(4);
+                if (work > 0) {
                     long dt = System.nanoTime() - t0;
                     int cpu = Math.max(5, Math.min(100, NpcConfig.bigBrainCpu()));
                     long sleepNs = dt * (100 - cpu) / cpu;
                     Thread.sleep(Math.max(1L, sleepNs / 1_000_000L));
                 } else {
-                    if (now - lastRehearse > 250L) {
+                    if (b != null && now - lastRehearse > 250L) {
                         b.rehearse();
                         lastRehearse = now;
                     }
                     Thread.sleep(100L);
                 }
-                if ((saveRequested || now - lastSave > 10 * 60 * 1000L) && b.needsSave()) {
+                if (b != null && (saveRequested || now - lastSave > 10 * 60 * 1000L) && b.needsSave()) {
                     saveRequested = false;
                     lastSave = now;
                     b.save(file);
@@ -139,7 +152,7 @@ public final class SharedBrains {
             } catch (InterruptedException e) {
                 break;
             } catch (Exception e) {
-                LOG.warn("Fehler im Grosshirn", e);
+                LOG.warn("Fehler beim Lernen im Hintergrund", e);
                 try {
                     Thread.sleep(5000L);
                 } catch (InterruptedException ie) {
@@ -149,7 +162,7 @@ public final class SharedBrains {
         }
         Thread.interrupted();
         try {
-            if (b.needsSave()) b.save(file);
+            if (b != null && b.needsSave()) b.save(file);
         } catch (Exception e) {
             LOG.warn("Grosshirn konnte nicht gespeichert werden", e);
         }

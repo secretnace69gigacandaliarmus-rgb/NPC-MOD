@@ -929,6 +929,163 @@ public final class NpcGameTests {
         helper.succeed();
     }
 
+    @GameTest(template = "flat", timeoutTicks = 2000, batch = "combatsim")
+    public static void combatTrainingInTheHead(GameTestHelper helper) {
+        net.minecraft.util.RandomSource rnd = net.minecraft.util.RandomSource.create(11L);
+        de.nacedev.npcmod.ai.CombatBrain cb = new de.nacedev.npcmod.ai.CombatBrain(rnd);
+        de.nacedev.npcmod.ai.CombatSim sim = new de.nacedev.npcmod.ai.CombatSim(77L);
+        long t0 = System.currentTimeMillis();
+        int[][] result = new int[2][];
+        helper.onEachTick(() -> {
+            if (cb.simFights < 5000) {
+                cb.simTrain(sim, 400, rnd);
+            } else if (result[0] == null) {
+                // Einmal pruefen: 1000 Probe-Kaempfe mit dem Gelernten gegen 1000 mit "immer nur zuschlagen"
+                result[0] = de.nacedev.npcmod.ai.CombatSim.evaluate(cb, 99L, 1000, false);
+                result[1] = de.nacedev.npcmod.ai.CombatSim.evaluate(cb, 99L, 1000, true);
+            }
+        });
+        helper.succeedWhen(() -> {
+            helper.assertTrue(result[0] != null, "Trainiert noch (" + cb.simFights + " Kämpfe)");
+            int[] smart = result[0];
+            int[] dumb = result[1];
+            helper.assertTrue(smart[1] * 2 <= dumb[1], "Stirbt nicht seltener: " + smart[1] + " Tode gegenüber " + dumb[1] + " bei immer angreifen");
+            helper.assertTrue(smart[0] + 30 >= dumb[0], "Gewinnt seltener: " + smart[0] + " gegenüber " + dumb[0]);
+            de.nacedev.npcmod.ai.CombatSim boss = de.nacedev.npcmod.ai.CombatSim.bossLowHealth();
+            float[] q = cb.net.forward(boss.features());
+            int atk = de.nacedev.npcmod.ai.CombatBrain.Move.ATTACK.ordinal();
+            float escape = Math.max(q[de.nacedev.npcmod.ai.CombatBrain.Move.RETREAT.ordinal()], q[de.nacedev.npcmod.ai.CombatBrain.Move.BACK_OFF.ordinal()]);
+            helper.assertTrue(escape > q[atk], "Greift fast tot einen Boss an: Angriff " + q[atk] + ", Weg " + escape);
+            NpcMod.LOGGER.info("[NpcTest] Training im Kopf: {} Kämpfe in {} s. Gewinnt {}/1000 und stirbt {}/1000 (immer nur angreifen: {} Siege, {} Tode). Fast tot vor dem Boss: weg ({}) statt Angriff ({})",
+                    cb.simFights, (System.currentTimeMillis() - t0) / 1000, smart[0], smart[1], dumb[0], dumb[1], escape, q[atk]);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 20, batch = "efficiency")
+    public static void learnsWhatIsMoreEfficient(GameTestHelper helper) {
+        net.minecraft.util.RandomSource rnd = net.minecraft.util.RandomSource.create(5L);
+        de.nacedev.npcmod.ai.Efficiency e = new de.nacedev.npcmod.ai.Efficiency();
+        String[] ways = {"stelle", "stollen"};
+        float[] guess = {12.0F, 6.0F};
+        // Am Anfang: die Schaetzung (bekannte Stelle) - dann zeigt die Erfahrung, dass der Stollen hier viel mehr bringt
+        helper.assertTrue(e.choose("IRON", ways, guess, rnd) == 0, "Probiert die vielversprechende Schätzung nicht zuerst");
+        int stollen = 0;
+        for (int i = 0; i < 30; i++) {
+            int m = e.choose("IRON", ways, guess, rnd);
+            if (m == 1) stollen++;
+            e.record("IRON:" + ways[m], m == 0 ? 2.0F : 20.0F, 1200L, false);
+            e.record("IRON", m == 0 ? 2.0F : 20.0F, 1200L, true);
+        }
+        helper.assertTrue(stollen >= 20, "Hat nicht gelernt, dass der Stollen hier besser ist (" + stollen + "/30)");
+        de.nacedev.npcmod.ai.Efficiency friend = new de.nacedev.npcmod.ai.Efficiency();
+        helper.assertTrue(friend.learnFrom(e, 1.0F) > 0 && friend.rate("IRON:stollen", 0.0F) > friend.rate("IRON:stelle", 0.0F), "Tipp nicht weitergegeben");
+        de.nacedev.npcmod.ai.Efficiency copy = new de.nacedev.npcmod.ai.Efficiency();
+        copy.load(e.save());
+        NpcMod.LOGGER.info("[NpcTest] Effizienz gelernt: Stollen {}/30 gewählt, {} | Freund weiß es jetzt auch: {}", stollen, e.top(2), copy.top(1));
+        helper.succeed();
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "oretrip")
+    public static void goesToKnownOreAndMinesTheVein(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = npc(helper, new BlockPos(3, 3, 5), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.mind().debugNoSocial = true;
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
+        BlockPos[] vein = {new BlockPos(13, 3, 5), new BlockPos(13, 4, 5), new BlockPos(14, 3, 5), new BlockPos(14, 3, 6)};
+        for (BlockPos v : vein) helper.setBlock(v, Blocks.IRON_ORE);
+        npc.places().remember(de.nacedev.npcmod.ai.PlaceMemory.Kind.IRON, helper.absolutePos(vein[0]), helper.getLevel().dimension(), helper.getLevel().getGameTime());
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.IRON;
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            int left = 0;
+            for (BlockPos v : vein) if (helper.getLevel().getBlockState(helper.absolutePos(v)).is(Blocks.IRON_ORE)) left++;
+            int raw = Inv.count(npc.getInventory(), s -> s.is(Items.RAW_IRON));
+            helper.assertTrue(left == 0 && raw >= 4, "Ader nicht abgebaut: " + left + " übrig, " + raw + " Roheisen" + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Zur bekannten Eisenader gegangen und alle {} Erze abgebaut (ohne Stollen)", raw);
+            pj.debugForce = null;
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "field", timeoutTicks = 2400, batch = "farm")
+    public static void farmsWheatHarvestsAndReplants(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = npc(helper, new BlockPos(18, 6, 8), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.mind().debugNoSocial = true;
+        npc.getInventory().addItem(new ItemStack(Items.STONE_HOE));
+        npc.getInventory().addItem(new ItemStack(Items.WHEAT_SEEDS, 12));
+        npc.getInventory().addItem(new ItemStack(Items.WATER_BUCKET));
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugSetHouse(helper.absolutePos(new BlockPos(14, 6, 14)));
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.FARM;
+        boolean[] ripened = {false};
+        helper.onEachTick(() -> {
+            if (ripened[0] || pj.field == null) return;
+            int crops = 0;
+            for (BlockPos p : BlockPos.betweenClosed(pj.field.offset(-2, 0, -2), pj.field.offset(2, 0, 2))) {
+                if (helper.getLevel().getBlockState(p).is(Blocks.WHEAT)) crops++;
+            }
+            if (crops >= 8) {
+                // Zeit vorspulen: drei Pflanzen sind reif
+                int n = 0;
+                for (BlockPos p : BlockPos.betweenClosed(pj.field.offset(-2, 0, -2), pj.field.offset(2, 0, 2))) {
+                    if (n < 3 && helper.getLevel().getBlockState(p).is(Blocks.WHEAT)) {
+                        helper.getLevel().setBlockAndUpdate(p, ((net.minecraft.world.level.block.CropBlock) Blocks.WHEAT).getStateForAge(7));
+                        n++;
+                    }
+                }
+                ripened[0] = true;
+            }
+        });
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            helper.assertTrue(pj.field != null, "Kein Feld angelegt" + info(helper, npc));
+            int crops = 0, farmland = 0;
+            for (BlockPos p : BlockPos.betweenClosed(pj.field.offset(-2, -1, -2), pj.field.offset(2, 0, 2))) {
+                BlockState st = helper.getLevel().getBlockState(p);
+                if (st.is(Blocks.WHEAT)) crops++;
+                if (st.is(Blocks.FARMLAND)) farmland++;
+            }
+            int wheat = Inv.count(npc.getInventory(), s -> s.is(Items.WHEAT));
+            helper.assertTrue(ripened[0] && wheat >= 3 && crops >= 8, "Feld: " + farmland + " Acker, " + crops + " Pflanzen, " + wheat + " Weizen geerntet" + info(helper, npc));
+            boolean water = helper.getLevel().getFluidState(pj.field.below()).is(net.minecraft.tags.FluidTags.WATER);
+            NpcMod.LOGGER.info("[NpcTest] Feld angelegt ({} Acker, Wasser in der Mitte: {}), {} Pflanzen, {} Weizen geerntet und neu gesät", farmland, water, crops, wheat);
+            pj.debugForce = null;
+            cleanup(npc);
+        });
+    }
+
+    @GameTest(template = "flat", timeoutTicks = 1200, batch = "diamondarmor")
+    public static void upgradesToDiamondArmor(GameTestHelper helper) {
+        helper.getLevel().setDayTime(1000);
+        NpcEntity npc = npc(helper, new BlockPos(5, 3, 5), NpcJob.PLAYER, 0.0F);
+        npc.settings.chat = false;
+        npc.applySettings(false);
+        npc.mind().debugNoSocial = true;
+        npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD));
+        npc.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.IRON_CHESTPLATE));
+        npc.getInventory().addItem(new ItemStack(Items.DIAMOND_PICKAXE));
+        npc.getInventory().addItem(new ItemStack(Items.DIAMOND, 30));
+        npc.getInventory().addItem(new ItemStack(Items.CRAFTING_TABLE));
+        npc.getInventory().addItem(new ItemStack(Items.STICK, 8));
+        PlayerJob pj = (PlayerJob) npc.npcBrain().job();
+        pj.debugForce = de.nacedev.npcmod.ai.Skill.CRAFT;
+        helper.succeedWhen(() -> {
+            noErrors(helper, npc);
+            ItemStack chest = npc.getItemBySlot(EquipmentSlot.CHEST);
+            helper.assertTrue(chest.is(Items.DIAMOND_CHESTPLATE), "Kein Diamantbrustpanzer an: " + chest + info(helper, npc));
+            NpcMod.LOGGER.info("[NpcTest] Auf Diamantrüstung aufgerüstet (Rüstung {})", npc.getArmorValue());
+            pj.debugForce = null;
+            cleanup(npc);
+        });
+    }
+
     @GameTest(template = "flat", timeoutTicks = 600, batch = "combatlive")
     public static void playerModeFightsWithCombatBrain(GameTestHelper helper) {
         helper.getLevel().setDayTime(1000);

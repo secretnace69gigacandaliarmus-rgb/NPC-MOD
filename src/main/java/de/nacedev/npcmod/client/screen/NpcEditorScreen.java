@@ -679,7 +679,7 @@ public class NpcEditorScreen extends Screen {
             g.drawString(this.font, "Gedanke" + (age >= 0 ? " (vor " + (age < 60 ? age + " s" : age / 60 + " min") + ")" : "") + ":", x, y, 0x99CCFF);
             y += 10;
             java.util.List<net.minecraft.util.FormattedCharSequence> wrapped = this.font.split(Component.literal(th), w);
-            for (int i = 0; i < Math.min(3, wrapped.size()); i++) {
+            for (int i = 0; i < Math.min(2, wrapped.size()); i++) {
                 g.drawString(this.font, wrapped.get(i), x, y, 0xFFFFFF);
                 y += 10;
             }
@@ -707,16 +707,17 @@ public class NpcEditorScreen extends Screen {
         y += 2;
         y = line(g, String.format(java.util.Locale.GERMANY, "Großhirn (gemeinsam): %,d Werte · %s", a.getLong("BigParams"), a.getString("BigStatus")), x, y, w, 0xFFD27F);
         if (a.contains("BigSteps")) {
-            y = line(g, String.format(java.util.Locale.GERMANY, "  %,d Lernschritte aus %,d Erlebnissen · redet zu %.0f%% mit", a.getLong("BigSteps"), a.getLong("BigExp"),
-                    a.getFloat("BigWeight") * 100.0F), x, y, w, 0xC0C0C0);
-            y = line(g, String.format(java.util.Locale.GERMANY, "  Vorhersagefehler %.3f · letzte Überraschung %.3f · Q-Fehler %.2f", a.getFloat("BigPredErr"),
-                    a.getFloat("Surprise"), a.getFloat("BigQErr")), x, y, w, 0xA0A0A0);
+            y = line(g, String.format(java.util.Locale.GERMANY, "  %,d Lernschritte aus %,d Erlebnissen · redet zu %.0f%% mit · Überraschung %.3f", a.getLong("BigSteps"),
+                    a.getLong("BigExp"), a.getFloat("BigWeight") * 100.0F, a.getFloat("Surprise")), x, y, w, 0xC0C0C0);
         }
         if (a.contains("CombatParams")) {
-            y = line(g, String.format(java.util.Locale.GERMANY, "Kampf-Gehirn: %,d Werte · %,d Züge · zuletzt: %s · %d Sprungangriffe", a.getInt("CombatParams"),
-                    a.getLong("CombatDecisions"), a.getString("LastMove").isBlank() ? "-" : a.getString("LastMove"), a.getInt("Crits")), x, y, w, 0xFF99CC);
-            line(g, "  Siege/Kämpfe: " + a.getString("Combat"), x, y, w, 0xC0C0C0);
+            y = line(g, String.format(java.util.Locale.GERMANY, "Kampf-Gehirn: %,d echte Züge · zuletzt: %s · %d Sprungangriffe · Siege: %s",
+                    a.getLong("CombatDecisions"), a.getString("LastMove").isBlank() ? "-" : a.getString("LastMove"), a.getInt("Crits"), a.getString("Combat")), x, y, w, 0xFF99CC);
+            y = line(g, String.format(java.util.Locale.GERMANY, "  Training im Kopf: %,d Kämpfe (gewinnt zuletzt %.0f%%)", a.getLong("SimFights"),
+                    a.getFloat("SimWin") * 100.0F), x, y, w, 0xC0C0C0);
         }
+        String eff = a.getString("Efficiency");
+        line(g, "Was sich lohnt: " + (eff.isBlank() ? "misst er noch" : eff), x, y, w, 0x99FF99);
     }
 
     private int line(GuiGraphics g, String text, int x, int y, int w, int color) {

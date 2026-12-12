@@ -74,6 +74,12 @@ public final class Inv {
         return removed;
     }
 
+    /** Genau n Stueck herausnehmen (nur wenn genug da sind). */
+    public static boolean take(Container c, Predicate<ItemStack> p, int n) {
+        if (count(c, p) < n) return false;
+        return remove(c, p, n) >= n;
+    }
+
     public static int freeSlots(Container c) {
         int n = 0;
         for (int i = 0; i < c.getContainerSize(); i++) {

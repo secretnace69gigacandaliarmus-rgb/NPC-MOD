@@ -147,7 +147,7 @@ public class NpcCombatGoal extends Goal {
         foeHp = fhp;
         if (dealt > 0.0F) lastHitTick = npc.tickCount;
         // Belohnung: austeilen gut, einstecken schlecht (wie Punkte in einem Spiel)
-        pending += 0.25F * Math.min(dealt, 20.0F) - 0.35F * taken;
+        pending += CombatBrain.dealtReward(dealt, t.getMaxHealth()) - 0.35F * taken;
         dealtRate = dealtRate * 0.95F + dealt;
         takenRate = takenRate * 0.95F + taken;
         if (fightTicks % 40 == 0) hpTwoSecondsAgo = hp;
@@ -175,7 +175,7 @@ public class NpcCombatGoal extends Goal {
         if (mv != CombatBrain.Move.BLOCK && npc.isUsingItem() && npc.getUseItem().getItem() instanceof ShieldItem) npc.stopUsingItem();
         if (mv == CombatBrain.Move.RETREAT) {
             // Selbst entschieden: weg hier. Zaehlt als Ende des Kampfes (ohne Sieg).
-            cb.remember(s, m, -0.2F, null, null, true, npc.getRandom());
+            cb.remember(s, m, CombatBrain.RETREAT_COST, null, null, true, npc.getRandom());
             lastState = null;
             move = -1;
             brainFoe = null;
@@ -383,7 +383,8 @@ public class NpcCombatGoal extends Goal {
         if (died) {
             r -= 10.0F;
             cb.losses[kind.ordinal()]++;
-        } else if (!foe.isAlive() || foe.isDeadOrDying()) {
+        } else if (foe.isDeadOrDying() && foe.getHealth() <= 0.0F && npc.tickCount - lastHitTick < 200) {
+            // Wirklich besiegt (nicht selbst in die Luft gesprengt oder einfach verschwunden)
             // Gewonnen! Je staerker der Gegner, desto groesser die Belohnung
             r += 5.0F + (float) (Math.log(Math.max(20.0F, foe.getMaxHealth()) / 20.0F) / Math.log(2.0D)) * 2.0F;
             cb.wins[kind.ordinal()]++;
