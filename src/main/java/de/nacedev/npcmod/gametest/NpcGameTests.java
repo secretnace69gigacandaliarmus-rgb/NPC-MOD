@@ -1020,6 +1020,7 @@ public final class NpcGameTests {
         npc.getInventory().addItem(new ItemStack(Items.STONE_HOE));
         npc.getInventory().addItem(new ItemStack(Items.WHEAT_SEEDS, 12));
         npc.getInventory().addItem(new ItemStack(Items.WATER_BUCKET));
+        npc.getInventory().addItem(new ItemStack(Items.TORCH, 8));
         npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
         PlayerJob pj = (PlayerJob) npc.npcBrain().job();
         pj.debugSetHouse(helper.absolutePos(new BlockPos(14, 6, 14)));
@@ -1053,9 +1054,11 @@ public final class NpcGameTests {
                 if (st.is(Blocks.FARMLAND)) farmland++;
             }
             int wheat = Inv.count(npc.getInventory(), s -> s.is(Items.WHEAT));
-            helper.assertTrue(ripened[0] && wheat >= 3 && crops >= 8, "Feld: " + farmland + " Acker, " + crops + " Pflanzen, " + wheat + " Weizen geerntet" + info(helper, npc));
+            helper.assertTrue(ripened[0] && wheat >= 3 && crops >= 8, "Feld: " + farmland + " Acker, " + crops + " Pflanzen, " + wheat + " Weizen geerntet, Licht "
+                    + helper.getLevel().getRawBrightness(pj.field.offset(2, 0, 2), 0) + ", Himmel " + helper.getLevel().canSeeSky(pj.field) + info(helper, npc));
             boolean water = helper.getLevel().getFluidState(pj.field.below()).is(net.minecraft.tags.FluidTags.WATER);
-            NpcMod.LOGGER.info("[NpcTest] Feld angelegt ({} Acker, Wasser in der Mitte: {}), {} Pflanzen, {} Weizen geerntet und neu gesät", farmland, water, crops, wheat);
+            int light = helper.getLevel().getRawBrightness(pj.field.offset(2, 0, 2), 0);
+            NpcMod.LOGGER.info("[NpcTest] Feld angelegt ({} Acker, Wasser in der Mitte: {}, Licht {}), {} Pflanzen, {} Weizen geerntet und neu gesät", farmland, water, light, crops, wheat);
             pj.debugForce = null;
             cleanup(npc);
         });

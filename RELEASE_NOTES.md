@@ -1,3 +1,11 @@
+**Neu in 1.5.0: Krasser im Kampf, beim Überleben und beim Sammeln**
+- **Kampftraining im Kopf:** Das Kampf-Gehirn spielt vorab 12.000 Kämpfe in einem kleinen Minecraft-Kampfsimulator durch (Taktik findet es selbst heraus) und träumt danach weiter. Im Test stirbt es gut 3-mal seltener als ein NPC, der nur draufhaut (82 statt 274 von 1.000), und gewinnt öfter (709 statt 640).
+- **Schneller lernen:** priorisierte Wiederholung lehrreicher Erlebnisse und Double-DQN in allen Gehirnen; fairere Kampf-Belohnungen.
+- **Effizienz-Lernen:** Ertrag pro Minute je Tätigkeit und je Weg, Wahl des lohnendsten Wegs, Belohnung für effizientes Arbeiten, Tipps unter Freunden.
+- **Bekannte Erzadern gezielt abbauen** (Eisen, Gold, Diamanten) statt blind Stollen zu graben.
+- **Eigenes Weizenfeld:** anlegen, bewässern, säen, ernten, Brot backen. NPCs zertrampeln keine Felder.
+- **Diamantrüstung** für NPCs mit genug Diamanten.
+
 **Neu in 1.4.0: Über 100× größeres Gehirn, eigene Gedanken und Worte – wie ein Spieler**
 - **Großhirn:** gemeinsames Netz aller Spieler-NPCs mit **4,6 Mio. Werten (≈138× so groß)**. Sieht die Umgebung (11×7×11 Blöcke, 6 Merkmale), sagt die Folgen seiner Tätigkeiten vorher (Überraschung = Neugier-Belohnung) und lernt im Hintergrund aus den Erlebnissen aller NPCs.
 - **Bedürfnisse statt Regeln:** Hunger, Müdigkeit, Angst, Einsamkeit, Langeweile, Neugier, Ehrgeiz, Lust zu bauen, Heimweh, Gier. Gegen Langeweile (immer das Gleiche, immer dieselbe Strecke) sucht er sich selbst Abwechslung. Neue Tätigkeiten: **Essen, Schlafen, freies Bauen** (Turm, Garten, Weg, Skulptur mit eigenem Geschmack). Feste Reflexe und vorprogrammierte Lektionen sind entfernt.

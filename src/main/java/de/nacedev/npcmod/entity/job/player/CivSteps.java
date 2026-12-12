@@ -374,7 +374,13 @@ final class CivSteps {
                 return st.getBlock() instanceof net.minecraft.world.level.block.CropBlock crop && crop.isMaxAge(st);
             });
             if (ripe != null) return go(ripe, 1);
-            // 2. Wasser in die Mitte (wenn ein Wassereimer da ist)
+            // 2. Zu dunkel? Weizen braucht Licht (sonst geht er ein) - Fackeln an die Ecken
+            if (dark(level, c)) {
+                BlockPos spot = torchSpot(level, c);
+                if (spot != null && job.count(st -> st.is(Items.TORCH)) > 0) return go(spot, 6);
+                if (spot == null || job.count(st -> st.is(Items.TORCH)) == 0) return done();
+            }
+            // 3. Wasser in die Mitte (wenn ein Wassereimer da ist)
             if (job.count(s -> s.is(Items.WATER_BUCKET)) > 0 && !level.getFluidState(c.below()).is(net.minecraft.tags.FluidTags.WATER)) return go(c.below(), 2);
             // 3. Ackerboden machen
             BlockPos dirt = find(level, c, p -> tillable(level, p.below()) && level.getBlockState(p).canBeReplaced() && level.getFluidState(p).isEmpty());
@@ -447,6 +453,12 @@ final class CivSteps {
                         tilled++;
                     }
                 }
+                case 6 -> {
+                    if (level.getBlockState(p).isAir() && Inv.take(npc.getInventory(), st -> st.is(Items.TORCH), 1)) {
+                        level.setBlockAndUpdate(p, Blocks.TORCH.defaultBlockState());
+                        npc.swing(net.minecraft.world.InteractionHand.MAIN_HAND);
+                    }
+                }
                 case 4 -> {
                     if (level.getBlockState(p.below()).is(Blocks.FARMLAND) && level.getBlockState(p).isAir() && Inv.take(npc.getInventory(), Farm::seeds, 1)) {
                         level.setBlockAndUpdate(p, Blocks.WHEAT.defaultBlockState());
@@ -463,6 +475,29 @@ final class CivSteps {
 
         private int done() {
             return tilled + planted + harvested > 0 ? DONE : FAILED;
+        }
+
+        /** Bekommt das Feld zu wenig Licht? (dann waechst nichts und junge Pflanzen gehen ein) */
+        private static boolean dark(ServerLevel level, BlockPos c) {
+            for (int dx = -R; dx <= R; dx += R) {
+                for (int dz = -R; dz <= R; dz += R) {
+                    BlockPos p = c.offset(dx, 0, dz);
+                    if (level.getRawBrightness(p, 0) < 9 && !level.canSeeSky(p)) return true;
+                }
+            }
+            return false;
+        }
+
+        /** Eine freie Ecke neben dem Feld fuer eine Fackel. */
+        @Nullable
+        private static BlockPos torchSpot(ServerLevel level, BlockPos c) {
+            for (int dx = -R - 1; dx <= R + 1; dx += 2 * R + 2) {
+                for (int dz = -R - 1; dz <= R + 1; dz += 2 * R + 2) {
+                    BlockPos g = FreeBuild.groundAt(level, c.getX() + dx, c.getZ() + dz, c.getY());
+                    if (g != null && level.getBlockState(g).isAir() && !level.getBlockState(g.below()).is(Blocks.FARMLAND)) return g;
+                }
+            }
+            return null;
         }
 
         static boolean tillable(ServerLevel level, BlockPos p) {
