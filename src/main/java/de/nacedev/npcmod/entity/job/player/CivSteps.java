@@ -375,19 +375,18 @@ final class CivSteps {
             });
             if (ripe != null) return go(ripe, 1);
             // 2. Zu dunkel? Weizen braucht Licht (sonst geht er ein) - Fackeln an die Ecken
-            if (dark(level, c)) {
+            if (dark(level, c) && job.count(st -> st.is(Items.TORCH)) > 0) {
                 BlockPos spot = torchSpot(level, c);
-                if (spot != null && job.count(st -> st.is(Items.TORCH)) > 0) return go(spot, 6);
-                if (spot == null || job.count(st -> st.is(Items.TORCH)) == 0) return done();
+                if (spot != null) return go(spot, 6);
             }
             // 3. Wasser in die Mitte (wenn ein Wassereimer da ist)
             if (job.count(s -> s.is(Items.WATER_BUCKET)) > 0 && !level.getFluidState(c.below()).is(net.minecraft.tags.FluidTags.WATER)) return go(c.below(), 2);
             // 3. Ackerboden machen
-            BlockPos dirt = find(level, c, p -> tillable(level, p.below()) && level.getBlockState(p).canBeReplaced() && level.getFluidState(p).isEmpty());
+            BlockPos dirt = find(level, c, p -> bright(level, p) && tillable(level, p.below()) && level.getBlockState(p).canBeReplaced() && level.getFluidState(p).isEmpty());
             if (dirt != null && (seedCount > 0 || tilled < 4)) return go(dirt.below(), 3);
             // 4. Saeen
             if (seedCount > 0) {
-                BlockPos empty = find(level, c, p -> level.getBlockState(p.below()).is(Blocks.FARMLAND) && level.getBlockState(p).isAir());
+                BlockPos empty = find(level, c, p -> bright(level, p) && level.getBlockState(p.below()).is(Blocks.FARMLAND) && level.getBlockState(p).isAir());
                 if (empty != null) return go(empty, 4);
             }
             // 5. Keine Samen mehr: Gras abernten (Samen fallen manchmal heraus)
@@ -477,25 +476,29 @@ final class CivSteps {
             return tilled + planted + harvested > 0 ? DONE : FAILED;
         }
 
-        /** Bekommt das Feld zu wenig Licht? (dann waechst nichts und junge Pflanzen gehen ein) */
+        /** Genug Licht fuer Weizen? (sonst waechst nichts und junge Pflanzen gehen ein) */
+        static boolean bright(ServerLevel level, BlockPos p) {
+            return level.getRawBrightness(p, 0) >= 9 || level.canSeeSky(p);
+        }
+
         private static boolean dark(ServerLevel level, BlockPos c) {
-            for (int dx = -R; dx <= R; dx += R) {
-                for (int dz = -R; dz <= R; dz += R) {
-                    BlockPos p = c.offset(dx, 0, dz);
-                    if (level.getRawBrightness(p, 0) < 9 && !level.canSeeSky(p)) return true;
+            for (int dx = -R; dx <= R; dx++) {
+                for (int dz = -R; dz <= R; dz++) {
+                    if (!bright(level, c.offset(dx, 0, dz))) return true;
                 }
             }
             return false;
         }
 
-        /** Eine freie Ecke neben dem Feld fuer eine Fackel. */
+        /** Ein freier Platz am Feldrand (Ecken und Seitenmitten) fuer eine Fackel. */
         @Nullable
         private static BlockPos torchSpot(ServerLevel level, BlockPos c) {
-            for (int dx = -R - 1; dx <= R + 1; dx += 2 * R + 2) {
-                for (int dz = -R - 1; dz <= R + 1; dz += 2 * R + 2) {
-                    BlockPos g = FreeBuild.groundAt(level, c.getX() + dx, c.getZ() + dz, c.getY());
-                    if (g != null && level.getBlockState(g).isAir() && !level.getBlockState(g.below()).is(Blocks.FARMLAND)) return g;
-                }
+            int e = R + 1;
+            int[][] spots = {{-e, -e}, {e, e}, {-e, e}, {e, -e}, {0, -e}, {0, e}, {-e, 0}, {e, 0}};
+            for (int[] o : spots) {
+                BlockPos g = FreeBuild.groundAt(level, c.getX() + o[0], c.getZ() + o[1], c.getY());
+                if (g != null && level.getBlockState(g).isAir() && !level.getBlockState(g.below()).is(Blocks.FARMLAND)
+                        && level.getBlockState(g.below()).isSolid()) return g;
             }
             return null;
         }
