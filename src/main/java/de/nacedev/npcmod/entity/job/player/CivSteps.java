@@ -100,6 +100,14 @@ final class CivSteps {
                     return RUNNING;
                 }
             }
+            if (npc.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(p.pos()))) {
+                // Steht selbst im Weg: einen Schritt zur Seite
+                net.minecraft.world.phys.Vec3 away = npc.position().subtract(net.minecraft.world.phys.Vec3.atCenterOf(p.pos()));
+                if (away.horizontalDistanceSqr() < 1.0E-3D) away = new net.minecraft.world.phys.Vec3(1.0D, 0.0D, 0.0D);
+                away = npc.position().add(away.multiply(1.0D, 0.0D, 1.0D).normalize().scale(1.6D));
+                npc.getMoveControl().setWantedPosition(away.x, npc.getY(), away.z, Mover.WALK);
+                return RUNNING;
+            }
             if (!job.worker().place(p.pos(), p.item(), p.state())) {
                 if (++fails > 2) {
                     index++;
@@ -114,6 +122,11 @@ final class CivSteps {
 
         int placedCount() {
             return index;
+        }
+
+        @Override
+        public String debug() {
+            return index + "/" + puts.size() + (index < puts.size() ? " bei " + puts.get(index).pos().toShortString() : "") + " Fehlversuche " + fails;
         }
     }
 

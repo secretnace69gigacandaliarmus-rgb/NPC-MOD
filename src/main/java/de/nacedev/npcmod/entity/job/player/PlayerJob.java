@@ -464,6 +464,7 @@ public class PlayerJob extends Job {
 
     // ------------------------------------------------------------------ Ablauf
 
+    private boolean idle;
     /** Faehigkeit des laufenden Schritts (null = Reflex wie Essen oder Schlafen, darueber wird nicht gelernt). */
     @Nullable
     private Skill skill;
@@ -530,9 +531,14 @@ public class PlayerJob extends Job {
             current = null;
             return;
         }
-        if (--think > 0) return;
+        if (--think > 0) {
+            // Nichts zu tun: zur Heimat gehen (jeden Tick, damit Laufen und Befreien fluessig gehen)
+            if (idle) mover.stand(home(), false);
+            return;
+        }
         think = 10;
         current = decide();
+        idle = current == null;
         if (current == null) {
             status(goal);
             mover.stand(home(), false);
@@ -1010,7 +1016,7 @@ public class PlayerJob extends Job {
         int pick = pickTier();
         switch (sk) {
             case WOOD:
-                return new PlayerSteps.GatherWood(this, 2);
+                return new PlayerSteps.GatherWood(this, pick < 0 || count(s -> s.is(ItemTags.LOGS)) < 8 ? 1 : 2);
             case STONE: {
                 int want = count(s -> s.is(ItemTags.STONE_CRAFTING_MATERIALS)) + 24;
                 return new PlayerSteps.Mine(this, Math.max(level.getMinBuildHeight() + 8, home().getY() - 8),

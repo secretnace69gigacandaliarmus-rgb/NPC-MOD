@@ -597,10 +597,10 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
         say(text);
         if (this.level().isClientSide) return;
         Component line = chatLine(text);
-        player.sendSystemMessage(line);
+        sendTo(player, line);
         if (!settings.chat) return;
         for (Player p : this.level().players()) {
-            if (p != player && p.distanceToSqr(this) <= 64.0D) p.sendSystemMessage(line);
+            if (p != player && p.distanceToSqr(this) <= 64.0D) sendTo(p, line);
         }
     }
 
@@ -618,12 +618,16 @@ public class NpcEntity extends PathfinderMob implements InventoryCarrier {
     private boolean sendNear(Component line, double range) {
         boolean any = false;
         for (Player p : this.level().players()) {
-            if (p.distanceToSqr(this) <= range * range) {
-                p.sendSystemMessage(line);
-                any = true;
-            }
+            if (p.distanceToSqr(this) <= range * range && sendTo(p, line)) any = true;
         }
         return any;
+    }
+
+    /** Nachricht an einen Spieler (Test-Spieler ohne Verbindung werden uebersprungen). */
+    private static boolean sendTo(Player p, Component line) {
+        if (p instanceof ServerPlayer sp && sp.connection == null) return false;
+        p.sendSystemMessage(line);
+        return true;
     }
 
     public String fill(String text, Player player) {

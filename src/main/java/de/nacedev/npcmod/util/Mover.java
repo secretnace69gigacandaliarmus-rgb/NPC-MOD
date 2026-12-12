@@ -55,6 +55,8 @@ public final class Mover {
     @Nullable
     private BlockPos pillarAt;
     private int detourTicks;
+    /** Hochbauen nur, wenn er genau auf eine hoehere Stelle will (nicht nur in Reichweite eines Blocks). */
+    private boolean exactTarget;
     /** Statistik: wie oft sich der NPC schon selbst befreit hat. */
     public int freedCount;
 
@@ -121,6 +123,7 @@ public final class Mover {
             detourTicks = 0;
             checkPos = npc.position();
         }
+        exactTarget = accuracy == 0;
         PathNavigation nav = npc.getNavigation();
         double distSqr = npc.position().distanceToSqr(Vec3.atBottomCenterOf(pos));
         boolean sprint = !npc.isInWater() && (fast || npc.isPlayerMode() && distSqr > AUTO_SPRINT * AUTO_SPRINT && npc.getHealth() > 6.0F);
@@ -136,7 +139,10 @@ public final class Mover {
             checkPos = npc.position();
         }
         if (pillarAt != null) {
-            if (npc.getY() >= pillarAt.getY() + 0.95D) {
+            if (npc.getY() >= pos.getY() - 0.2D) {
+                pillarAt = null;
+                repath = 0;
+            } else if (npc.getY() >= pillarAt.getY() + 0.95D) {
                 digger().place(pillarAt, Tunneler::isFiller, null);
                 pillarAt = null;
                 repath = 0;
@@ -254,7 +260,8 @@ public final class Mover {
             }
         }
         // 6) Hochbauen, wenn das Ziel oben liegt und Bloecke da sind
-        if (player && stage >= 5 && dy >= 2 && npc.onGround()
+        double hx = goal.getX() + 0.5D - npc.getX(), hz = goal.getZ() + 0.5D - npc.getZ();
+        if (player && exactTarget && stage >= 5 && dy >= 2 && hx * hx + hz * hz <= 6.25D && npc.onGround()
                 && Inv.count(npc.getInventory(), Tunneler::isFiller) > 0
                 && BlockRules.passableAir(level.getBlockState(feet.above(2)))) {
             pillarAt = feet;
