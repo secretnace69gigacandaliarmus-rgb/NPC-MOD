@@ -446,9 +446,13 @@ final class CivSteps {
                 }
                 int len = Math.min(have, 8 + rnd.nextInt(10));
                 BlockPos cur = start;
+                int lastY = o.getY();
                 for (int i = 0; i < len; i++) {
-                    BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cur).below();
-                    if (Math.abs(top.getY() - o.getY() + 1) > 3 || !level.getFluidState(top).isEmpty() ) break;
+                    BlockPos stand = groundAt(level, cur.getX(), cur.getZ(), lastY);
+                    if (stand == null || Math.abs(stand.getY() - lastY) > 1) break;
+                    lastY = stand.getY();
+                    BlockPos top = stand.below();
+                    if (!level.getFluidState(top).isEmpty()) break;
                     if (inHouse(o, top)) {
                         cur = cur.relative(dir);
                         continue;
@@ -531,6 +535,29 @@ final class CivSteps {
             return new FreeBuild(job, puts, kind, site);
         }
 
+        /**
+         * Wo man an dieser Stelle steht: der erste Luftblock (2 hoch) ueber festem Boden, gesucht von etwas ueber
+         * 'nearY' nach unten. Keine Heightmap - die zaehlt auch Daecher, Ueberhaenge und Absperrungen mit.
+         */
+        @Nullable
+        static BlockPos groundAt(ServerLevel level, int x, int z, int nearY) {
+            BlockPos.MutableBlockPos p = new BlockPos.MutableBlockPos();
+            if (!level.hasChunk(x >> 4, z >> 4)) return null;
+            for (int y = nearY + 4; y >= nearY - 6; y--) {
+                p.set(x, y - 1, z);
+                BlockState below = level.getBlockState(p);
+                if (!below.isSolid() || !below.getFluidState().isEmpty()) continue;
+                p.set(x, y, z);
+                BlockState feet = level.getBlockState(p);
+                p.set(x, y + 1, z);
+                BlockState head = level.getBlockState(p);
+                if ((feet.isAir() || feet.canBeReplaced()) && feet.getFluidState().isEmpty() && (head.isAir() || head.canBeReplaced())) {
+                    return new BlockPos(x, y, z);
+                }
+            }
+            return null;
+        }
+
         private static boolean inHouse(BlockPos o, BlockPos p) {
             return p.getX() >= o.getX() - 2 && p.getX() < o.getX() + HouseBeauty.S + 2 && p.getZ() >= o.getZ() - 2 && p.getZ() < o.getZ() + HouseBeauty.S + 2;
         }
@@ -543,8 +570,8 @@ final class CivSteps {
                 int dist = 7 + rnd.nextInt(14);
                 double ang = rnd.nextDouble() * Math.PI * 2.0D;
                 BlockPos c = o.offset(HouseBeauty.S / 2 + (int) (Math.cos(ang) * dist), 0, HouseBeauty.S / 2 + (int) (Math.sin(ang) * dist));
-                BlockPos ground = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, c);
-                if (Math.abs(ground.getY() - o.getY()) > 4) continue;
+                BlockPos ground = groundAt(level, c.getX(), c.getZ(), o.getY());
+                if (ground == null || Math.abs(ground.getY() - o.getY()) > 4) continue;
                 boolean ok = true;
                 for (BlockPos f : job.freeBuilds) {
                     if (f.distSqr(ground) < (size + 3) * (size + 3)) {
@@ -554,9 +581,9 @@ final class CivSteps {
                 }
                 for (int dx = -r; ok && dx <= r; dx++) for (int dz = -r; ok && dz <= r; dz++) {
                     BlockPos p = ground.offset(dx, 0, dz);
-                    BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, p);
-                    if (inHouse(o, p) || Math.abs(top.getY() - ground.getY()) > 1 || !level.getFluidState(top.below()).isEmpty()
-                            || !level.getBlockState(top.below()).isSolid() || level.getBlockState(top.below()).is(BlockTags.LEAVES)) ok = false;
+                    BlockPos top = groundAt(level, p.getX(), p.getZ(), ground.getY());
+                    if (top == null || inHouse(o, p) || Math.abs(top.getY() - ground.getY()) > 1 || !level.getFluidState(top.below()).isEmpty()
+                            || level.getBlockState(top.below()).is(BlockTags.LEAVES)) ok = false;
                 }
                 if (ok) return ground;
             }
