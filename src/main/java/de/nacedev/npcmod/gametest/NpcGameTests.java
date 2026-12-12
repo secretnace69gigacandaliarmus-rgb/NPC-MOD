@@ -1091,6 +1091,7 @@ public final class NpcGameTests {
         npc.applySettings(false);
         npc.mind().debugNoSocial = true;
         npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));
+        npc.getInventory().addItem(new ItemStack(Items.OAK_PLANKS, 64));
         npc.getInventory().addItem(new ItemStack(Items.TORCH, 8));
         npc.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_PICKAXE));
         PlayerJob pj = (PlayerJob) npc.npcBrain().job();

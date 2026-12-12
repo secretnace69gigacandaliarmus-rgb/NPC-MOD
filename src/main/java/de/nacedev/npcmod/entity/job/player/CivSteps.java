@@ -343,8 +343,18 @@ final class CivSteps {
             };
         }
 
+        private boolean finished;
+
+        /** Unterbrochen (z.B. beim Nachdenken): was schon steht, zaehlt trotzdem. */
+        @Override
+        public void abort() {
+            if (!finished && placedCount() > 0) finish(job.level());
+        }
+
         @Override
         void finish(ServerLevel level) {
+            if (finished) return;
+            finished = true;
             int done = placedCount();
             float completion = puts.isEmpty() ? 0.0F : (float) done / puts.size();
             float novelty = job.lastFreeBuildKind == kind ? 0.0F : 0.4F;
