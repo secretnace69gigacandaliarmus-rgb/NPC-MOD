@@ -1098,7 +1098,7 @@ public final class NpcGameTests {
         pj.debugForce = de.nacedev.npcmod.ai.Skill.BUILD;
         helper.succeedWhen(() -> {
             noErrors(helper, npc);
-            helper.assertTrue(pj.freeBuildCount() >= 1, "Noch nichts Eigenes gebaut" + info(helper, npc));
+            helper.assertTrue(pj.freeBuildCount() >= 1, "Noch nichts Eigenes gebaut (" + pj.freeBuildWhy + ")" + info(helper, npc));
             NpcMod.LOGGER.info("[NpcTest] Frei gebaut, worauf er Lust hatte: {} ({} Bauwerk(e))", pj.lastFreeBuildName(), pj.freeBuildCount());
             pj.debugForce = null;
             cleanup(npc);

@@ -366,7 +366,7 @@ final class CivSteps {
             NpcEntity npc = job.npc();
             ServerLevel level = job.level();
             BlockPos o = job.houseOrigin();
-            if (o == null) return null;
+            if (o == null) return why(job, "kein Haus");
             // Material: das, wovon er am meisten hat
             Predicate<ItemStack>[] mats = materialChoices();
             Predicate<ItemStack> mat = null;
@@ -378,11 +378,11 @@ final class CivSteps {
                     mat = m;
                 }
             }
-            if (mat == null || best < 12) return null;
+            if (mat == null || best < 12) return why(job, "zu wenig Material (" + best + ")");
             int slot = Inv.findSlot(npc.getInventory(), mat);
-            if (slot < 0) return null;
+            if (slot < 0) return why(job, "Material nicht gefunden");
             ItemStack sample = npc.getInventory().getItem(slot);
-            if (sample.isEmpty() || !(sample.getItem() instanceof BlockItem bi)) return null;
+            if (sample.isEmpty() || !(sample.getItem() instanceof BlockItem bi)) return why(job, "kein Block: " + sample);
             net.minecraft.world.level.block.Block block = bi.getBlock();
             Predicate<ItemStack> item = st -> st.is(sample.getItem());
             Predicate<BlockState> isMat = st -> st.is(block);
@@ -406,11 +406,20 @@ final class CivSteps {
                     break;
                 }
             }
+            StringBuilder fails = new StringBuilder();
             for (int tries = 0; tries < 2; tries++) {
-                Step s = design(job, level, o, kind, item, isMat, have, rnd);
+                Step s = design(job, level, o, kind, item, isMat, have, rnd, fails);
                 if (s != null) return s;
                 kind = (kind + 1 + rnd.nextInt(KINDS.length - 1)) % KINDS.length;
             }
+            // Wenn kein Platz fuer die Wunsch-Idee da ist: wenigstens einen Weg anlegen
+            Step s = design(job, level, o, 2, item, isMat, have, rnd, fails);
+            return s != null ? s : why(job, fails.toString());
+        }
+
+        @Nullable
+        private static Step why(PlayerJob job, String reason) {
+            job.freeBuildWhy = reason;
             return null;
         }
 
@@ -422,7 +431,7 @@ final class CivSteps {
 
         @Nullable
         private static Step design(PlayerJob job, ServerLevel level, BlockPos o, int kind, Predicate<ItemStack> item, Predicate<BlockState> isMat,
-                                   int have, net.minecraft.util.RandomSource rnd) {
+                                   int have, net.minecraft.util.RandomSource rnd, StringBuilder fails) {
             List<Put> puts = new ArrayList<>();
             boolean torches = job.count(s -> s.is(Items.TORCH)) >= 2;
             Predicate<ItemStack> torch = s -> s.is(Items.TORCH);
@@ -447,12 +456,18 @@ final class CivSteps {
                     puts.add(new Put(top, item, null, isMat));
                     cur = cur.relative(dir);
                 }
-                if (puts.size() < 4) return null;
+                if (puts.size() < 4) {
+                    fails.append("Weg zu kurz (").append(puts.size()).append(") ");
+                    return null;
+                }
                 return new FreeBuild(job, puts, kind, start.relative(dir, len / 2));
             }
             int size = kind == 1 ? 5 + rnd.nextInt(3) : 3;
             BlockPos site = findSite(job, level, o, size + 2, rnd);
-            if (site == null) return null;
+            if (site == null) {
+                fails.append("kein Platz für ").append(KINDS[kind]).append(" ");
+                return null;
+            }
             switch (kind) {
                 case 0 -> {
                     // Turm: hohler 3x3-Ring, oben Zinnen und Fackeln
@@ -509,7 +524,10 @@ final class CivSteps {
                 }
             }
             int need = (int) puts.stream().filter(p -> p.item() == item).count();
-            if (need > have + 2 || puts.size() < 4) return null;
+            if (need > have + 2 || puts.size() < 4) {
+                fails.append(KINDS[kind]).append(": braucht ").append(need).append(" hat ").append(have).append(" ");
+                return null;
+            }
             return new FreeBuild(job, puts, kind, site);
         }
 

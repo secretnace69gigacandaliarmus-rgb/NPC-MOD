@@ -616,6 +616,8 @@ public class PlayerJob extends Job {
     /** Stil-Vorlieben beim freien Bauen (gelernt: was hat Spass gemacht und gut ausgesehen?). */
     final float[] style = new float[4];
     int lastFreeBuildKind = -1;
+    /** Warum zuletzt nichts Eigenes gebaut wurde (Fehlersuche). */
+    public String freeBuildWhy = "";
     final List<BlockPos> freeBuilds = new ArrayList<>();
     @Nullable
     private Skill prevSkill1, prevSkill2;
