@@ -1,3 +1,15 @@
+**Neu in 1.2.0: Ein großes Ziel, ein lernendes Gehirn, Familie und Zivilisation (Spieler-Modus)**
+- **Ziel:** Als Team den **Ender-Drachen besiegen** (Lohen in der Netherfestung, Enderperlen, Enderaugen, Festung finden, Endportal öffnen, gemeinsam ins End, Kristalle zerstören, Drache) und eine **Stadt mit Wirtschaft** aufbauen.
+- **Lernendes Gehirn:** Neuronales Netz mit Belohnungen (Deep Q-Learning). Der Code sagt nur, *was* ein NPC kann – *wann* er was macht, lernt er selbst. Instinkt am Anfang, danach immer mehr eigene Erfahrung. Erfahrungen werden beim Reden geteilt, ein Weltwissen für neue NPCs, Kinder erben das Gehirn. Dazu ein **Ortsgedächtnis**.
+- **Liebe und Nachfolger:** Paare, gemeinsame Zeit und **Kinder**, die heranwachsen und Charakter und Gehirn der Eltern erben.
+- **Markt mit Talern** und Preisen nach Angebot und Nachfrage, **Stadtbau** (Dorfplatz, Laternen, Marktstand, Wege).
+- **Häuser verschönern:** Bewertung 0–100, Mängel erkennen und beheben (einheitliche Wände, Fenster, Dachrand, Licht, Holzboden, Balken, Blumen).
+- **Bewegung wie ein Spieler:** gehen, rennen, sprint-springen (vorher fast doppelt so schnell).
+- **Feststecken:** befreien sich selbst (springen, wegschlagen, abbauen, Treppe graben, ans Ufer schwimmen, ausweichen).
+- **Ruhiger Chat:** nur in der Nähe hörbar, Pause zwischen Selbstgesprächen, Antworten an den Fragenden, nur große Ereignisse weltweit. Neue Einstellungsdatei `config/npcmod-common.toml`.
+- **Spielen ohne dich:** Spieler-NPCs halten ihre Chunks geladen; für jagende NPCs spawnen Monster wie bei einem Spieler (abschaltbar).
+- Neuer Editor-Reiter **Gehirn** (Ziel, Entscheidung, Lernkurve, Belohnungen, Gedächtnis, Familie, Haus, Taler), mehr in `/npcwelt` und neue Chat-Fragen.
+
 **Neu in 1.1.0: NPCs mit eigenem Kopf (Spieler-Modus)**
 - **Zufälliger Charakter** für jeden NPC – gut, böse oder irgendwas dazwischen ergibt sich von selbst.
 - **Freunde und Feinde:** NPCs merken sich, wer sie angegriffen, beschenkt, bestohlen oder verraten hat, und was sie bei anderen gesehen haben.
@@ -23,4 +35,4 @@
 
 - **Vorsichtig:** NPCs laufen nicht in tiefe Gruben, Schluchten oder Lava.
 
-Automatische Tests in einer echten Minecraft-Welt: alle 33 bestanden (Freundschaft, Bündnis, Feindschaft, Gerüchte, Diebstahl, Chat, Lernen, Rückzug, Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).
+Automatische Tests in einer echten Minecraft-Welt: alle 42 bestanden (Gehen im Spielertempo, Sprint-Springen, aus einer Grube befreien, Gehirn lernt gegen den Instinkt, Liebe und Kind, Haus verschönern, Markt, Enderaugen, Endportal öffnen, Freundschaft, Bündnis, Feindschaft, Gerüchte, Diebstahl, Chat, Lernen, Rückzug, Skins, Dialog, Chat, Türen, Pfad, Holzfäller, Bauer, Bergmann, Schlucht, Wache, Wiederauftauchen, Spieler-Modus von Holz über Stein, Eisen, Hausbau und Obsidian bis zum selbst gebauten Netherportal).
