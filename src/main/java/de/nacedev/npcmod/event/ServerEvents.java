@@ -28,6 +28,12 @@ public final class ServerEvents {
         scheduleChat(player, text);
     }
 
+    /** NPCs zertrampeln keine Felder (ein guter Bauer springt nicht auf seinen Weizen). */
+    @SubscribeEvent
+    public static void onTrample(net.minecraftforge.event.level.BlockEvent.FarmlandTrampleEvent event) {
+        if (event.getEntity() instanceof NpcEntity) event.setCanceled(true);
+    }
+
     /** Erst NACH der Nachricht des Spielers reagieren (die wird erst nach diesem Ereignis im Chat gezeigt). */
     public static void scheduleChat(ServerPlayer player, String text) {
         de.nacedev.npcmod.util.Later.run(2, () -> handleChat(player, text));
